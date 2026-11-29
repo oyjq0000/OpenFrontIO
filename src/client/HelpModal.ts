@@ -7,6 +7,7 @@ import {
   TUTORIAL_VIDEO_URL,
 } from "../client/Utils";
 import { assetUrl } from "../core/AssetUrls";
+import { MAX_UPGRADE_AMOUNT } from "../core/game/Game";
 import { UserSettings } from "../core/game/UserSettings";
 import { BaseModal } from "./components/BaseModal";
 import "./components/Difficulties";
@@ -336,6 +337,38 @@ export class HelpModal extends BaseModal {
                       ${translateText("help_modal.action_enter")}
                     </td>
                   </tr>
+                  <tr class="hover:bg-white/5 transition-colors">
+                    <td class="py-3 ps-4 border-b border-white/5">
+                      <span class="text-white/50 text-xs">
+                        ${translateText("help_modal.build_key")}
+                      </span>
+                    </td>
+                    <td class="py-3 border-b border-white/5 text-white/70">
+                      ${translateText("help_modal.action_build_multiplier", { max: MAX_UPGRADE_AMOUNT })}
+                    </td>
+                  </tr>
+                  ${
+                    keybinds.buildScrollModifier
+                      ? html`
+                          <tr class="hover:bg-white/5 transition-colors">
+                            <td class="py-3 ps-4 border-b border-white/5">
+                              <div class="inline-flex items-center gap-2">
+                                ${this.renderKey(keybinds.buildScrollModifier)}
+                                <span class="text-white/40 font-bold">+</span>
+                                <span class="text-white/50 text-xs">
+                                  ${translateText("help_modal.scroll")}
+                                </span>
+                              </div>
+                            </td>
+                            <td
+                              class="py-3 border-b border-white/5 text-white/70"
+                            >
+                              ${translateText("help_modal.action_build_scroll")}
+                            </td>
+                          </tr>
+                        `
+                      : null
+                  }
                   <tr class="hover:bg-white/5 transition-colors">
                     <td class="py-3 ps-4 border-b border-white/5">
                       ${this.renderKey(keybinds.toggleView)}

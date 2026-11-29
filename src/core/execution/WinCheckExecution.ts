@@ -137,12 +137,11 @@ export class WinCheckExecution implements Execution {
     }
     const numTilesWithoutFallout =
       this.mg.numLandTiles() - this.mg.numTilesWithFallout();
-    // Cross-multiplied: the threshold is a whole percentage, so this is
-    // exact integer math.
+    // Cross-multiply the threshold in tenths of a percent to compare exactly.
     return (
-      tilesOwned * 100 >
+      tilesOwned * 1000 >
       numTilesWithoutFallout *
-        this.mg.config().percentageTilesOwnedToWin(timeElapsed)
+        this.mg.config().percentageTilesOwnedToWinTenths(timeElapsed)
     );
   }
 

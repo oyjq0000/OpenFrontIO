@@ -264,6 +264,11 @@ export class UserSettingModal extends BaseModal {
       keyPrefix: string;
     }> = [
       { actions: ["emojiMenuModifier", "altKey"], keyPrefix: "Alt" },
+      { actions: ["buildScrollModifier", "altKey"], keyPrefix: "Alt" },
+      {
+        actions: ["buildScrollModifier", "emojiMenuModifier"],
+        keyPrefix: "Alt",
+      },
       { actions: ["boxSelectWarships", "shiftKey"], keyPrefix: "Shift" },
     ];
 
@@ -274,10 +279,12 @@ export class UserSettingModal extends BaseModal {
         (value === `${keyPrefix}Left` || value === `${keyPrefix}Right`),
     );
 
+    const isShiftScrollConflict =
+      action === "buildScrollModifier" &&
+      (value === "ShiftLeft" || value === "ShiftRight");
     if (
-      values.includes(value) &&
-      value !== "Null" &&
-      !isAllowedSharedModifier
+      isShiftScrollConflict ||
+      (values.includes(value) && value !== "Null" && !isAllowedSharedModifier)
     ) {
       const displayKey = formatKeyForDisplay(key || value);
       window.dispatchEvent(
@@ -405,6 +412,13 @@ export class UserSettingModal extends BaseModal {
       "💰 Cursor build cost:",
       this.userSettings.cursorCostLabel() ? "ON" : "OFF",
     );
+  }
+
+  private toggleBuildMultiplierCycle() {
+    this.userSettings.toggleBuildMultiplierCycle();
+    if (this.uiState && !this.userSettings.buildMultiplierCycle()) {
+      this.uiState.upgradeMultiplier = 1;
+    }
   }
 
   private toggleAnonymousNames() {
@@ -1331,6 +1345,17 @@ export class UserSettingModal extends BaseModal {
         @change=${this.handleKeybindChange}
       ></setting-keybind>
 
+      <setting-keybind
+        action="buildScrollModifier"
+        .allowModifiers=${true}
+        label=${translateText("user_setting.build_scroll_modifier")}
+        description=${translateText("user_setting.build_scroll_modifier_desc")}
+        .defaultKey=${this.defaultKeybinds.buildScrollModifier}
+        .value=${this.getKeyValue("buildScrollModifier")}
+        .display=${this.getKeyChar("buildScrollModifier")}
+        @change=${this.handleKeybindChange}
+      ></setting-keybind>
+
       <h2
         class="text-blue-200 text-xl font-bold mt-8 mb-3 border-b border-white/10 pb-2"
       >
@@ -1672,6 +1697,14 @@ export class UserSettingModal extends BaseModal {
         @change=${this.toggleCursorCostLabel}
       ></setting-toggle>
 
+      <setting-toggle
+        label=${translateText("user_setting.build_multiplier_cycle_label")}
+        description=${translateText("user_setting.build_multiplier_cycle_desc")}
+        id="build-multiplier-cycle-toggle"
+        .checked=${this.userSettings.buildMultiplierCycle()}
+        @change=${this.toggleBuildMultiplierCycle}
+      ></setting-toggle>
+
       <!-- 🖱️ Left Click Menu -->
       <setting-toggle
         label="${translateText("user_setting.left_click_label")}"
@@ -1680,6 +1713,30 @@ export class UserSettingModal extends BaseModal {
         .checked=${this.userSettings.leftClickOpensMenu()}
         @change=${this.toggleLeftClickOpensMenu}
       ></setting-toggle>
+
+      <setting-select
+        id="random-name-style-select"
+        label=${translateText("user_setting.random_name_style_label")}
+        description=${translateText("user_setting.random_name_style_desc")}
+        .options=${[
+          {
+            value: "anon",
+            label: translateText("user_setting.random_name_anon"),
+          },
+          {
+            value: "tribe",
+            label: translateText("user_setting.random_name_tribe"),
+          },
+        ]}
+        .value=${this.userSettings.randomNameStyle()}
+        @change=${(event: CustomEvent<{ value: string }>) => {
+          const value = event.detail?.value;
+          if (value === "tribe" || value === "anon") {
+            this.userSettings.setRandomNameStyle(value);
+            this.requestUpdate();
+          }
+        }}
+      ></setting-select>
 
       <!-- 🙈 Anonymous Names -->
       <setting-toggle

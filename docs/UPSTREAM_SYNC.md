@@ -68,3 +68,15 @@ matches still start through the local single-player bootstrap.
 The upstream engine migration, new maps and music, account-backed saves,
 replays, online systems, and shop changes were not included. This update
 introduces no new assets, npm dependencies, or network destinations.
+
+## 2026-11-29 bulk building and Solo options
+
+- #5314, `ced7b1884a3947d9008cd7535673abe3d0bcf4b1`: repeat a build hotkey to cycle one, five, ten, then five more at a time through fifty. The Build Scroll Modifier defaults to Left Alt and adjusts by one per wheel action. The existing limit, gold checks and eligible structure/Atom Bomb targets govern the transaction.
+- #6303, `0b9e565e1c9b5262aea202c0925d8c71c44ccda1`, and #6250, `48d528a62f2134e52839c4398d4c644a27458d39`: block changes during a confirmed pause and expose the optional hotkey-cycle preference in Gameplay settings.
+- #5890, `1cf16d173d7c235aa9f48f3b0aefec79c9405e19`, and #6281, `024dd6d756a454419b1196ef721f1932a61acdb9`: save, load and delete named Solo settings in this browser from the Solo header. Presets store local match setup.
+- #6121, `6e6199e8aa16a3b03945b71f5450d43f525541b2`: adapt the custom victory land share to Solo, 10.0–99.9%, default 80%, with Overtime starting from the configured share. Local messages carry the optional setting.
+- #6550, `422656977c3b66a3c5682218ce6bb47d7c4eef70`: collapse advanced Solo settings while keeping the map, difficulty and mode directly accessible.
+- #6227, `a3281b74945eb35368b3fc084972e964f9609c9b`: roll a random name from the local home page, with an Anon or Tribe style preference.
+- #6295, `394e150dbdf6ff8c1f4899358de2bf4bada85922`: allow path search to find routes through doubled-back rivers. Regenerated the one affected Giant World trade scenario after measuring the new routes.
+
+The release adds code, tests and English labels. Source maps, images, audio, fonts, models and npm dependencies retain their existing provenance.

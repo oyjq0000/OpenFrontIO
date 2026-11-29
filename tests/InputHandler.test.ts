@@ -1,5 +1,6 @@
 import {
   AlternateViewEvent,
+  AttackRatioEvent,
   AutoUpgradeEvent,
   CloseViewEvent,
   ConfirmGhostStructureEvent,
@@ -12,6 +13,7 @@ import {
   WarshipSelectionBoxCancelEvent,
   WarshipSelectionBoxCompleteEvent,
   WarshipSelectionBoxUpdateEvent,
+  ZoomEvent,
 } from "../src/client/InputHandler";
 import { UIState } from "../src/client/UIState";
 import { GameView, PlayerView, UnitView } from "../src/client/view";
@@ -59,6 +61,9 @@ describe("InputHandler AutoUpgrade", () => {
     mockGameView = {
       inSpawnPhase: () => false,
       myPlayer: () => ({ isAlive: () => true }),
+      updatesSinceLastTick: () => ({}),
+      isCatchingUp: () => false,
+      isPaused: () => false,
     } as GameView;
     mockCanvas = document.createElement("canvas");
     mockCanvas.width = 800;
@@ -662,6 +667,124 @@ describe("InputHandler AutoUpgrade", () => {
         (call) => call[0] instanceof ConfirmGhostStructureEvent,
       );
       expect(confirmCalls).toHaveLength(0);
+    });
+  });
+
+  describe("bulk build controls", () => {
+    const cycleSetting = "settings.buildMultiplierCycle";
+
+    const pressBuildKey = (code = "Digit1") => {
+      window.dispatchEvent(new KeyboardEvent("keyup", { code }));
+    };
+
+    const scroll = (deltaY: number, options: WheelEventInit = {}) => {
+      mockCanvas.dispatchEvent(
+        new WheelEvent("wheel", { deltaY, cancelable: true, ...options }),
+      );
+    };
+
+    const holdAlt = () => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { code: "AltLeft", altKey: true }),
+      );
+    };
+
+    beforeEach(() => {
+      testSettings.removeCached(cycleSetting, false);
+      inputHandler.initialize();
+    });
+
+    afterEach(() => {
+      testSettings.removeCached(cycleSetting, false);
+    });
+
+    test("cycles repeated build keys to 50 and wraps, resetting on a different unit", () => {
+      for (const amount of [1, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 1, 5]) {
+        pressBuildKey();
+        expect(inputHandler.uiState.ghostStructure).toBe(UnitType.City);
+        expect(inputHandler.uiState.upgradeMultiplier).toBe(amount);
+      }
+
+      pressBuildKey("Digit2");
+      expect(inputHandler.uiState.ghostStructure).toBe(UnitType.Factory);
+      expect(inputHandler.uiState.upgradeMultiplier).toBe(1);
+    });
+
+    test("uses the held build modifier for fine adjustment and otherwise keeps zoom", () => {
+      const zoom = vi.fn();
+      eventBus.on(ZoomEvent, zoom);
+      pressBuildKey();
+      holdAlt();
+      const lineScroll = { altKey: true, deltaMode: WheelEvent.DOM_DELTA_LINE };
+
+      scroll(1, lineScroll);
+      expect(inputHandler.uiState.upgradeMultiplier).toBe(1);
+      scroll(-1, lineScroll);
+      expect(inputHandler.uiState.upgradeMultiplier).toBe(2);
+      scroll(-1, { altKey: true });
+      expect(inputHandler.uiState.upgradeMultiplier).toBe(2);
+      for (let i = 0; i < 50; i++) scroll(-1, lineScroll);
+      expect(inputHandler.uiState.upgradeMultiplier).toBe(50);
+
+      scroll(1, lineScroll);
+      expect(inputHandler.uiState.upgradeMultiplier).toBe(49);
+      expect(zoom).not.toHaveBeenCalled();
+
+      window.dispatchEvent(new KeyboardEvent("keyup", { code: "AltLeft" }));
+      scroll(100);
+      expect(zoom).toHaveBeenCalledOnce();
+      expect(inputHandler.uiState.upgradeMultiplier).toBe(49);
+    });
+
+    test("respects the separate rebind and leaves Shift scroll for attack ratio", () => {
+      const attackRatio = vi.fn();
+      eventBus.on(AttackRatioEvent, attackRatio);
+      testSettings.setKeybinds({ buildScrollModifier: "KeyV" });
+      pressBuildKey();
+      holdAlt();
+      scroll(-100, { altKey: true });
+      expect(inputHandler.uiState.upgradeMultiplier).toBe(1);
+
+      window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyV" }));
+      scroll(-100, { shiftKey: true });
+      expect(attackRatio).toHaveBeenCalledOnce();
+      expect(inputHandler.uiState.upgradeMultiplier).toBe(1);
+      scroll(-100);
+      expect(inputHandler.uiState.upgradeMultiplier).toBe(2);
+    });
+
+    test("blocks cycling and adjustment while paused or catching up, then resumes", () => {
+      let paused = true;
+      let catchingUp = false;
+      mockGameView.isPaused = () => paused;
+      mockGameView.isCatchingUp = () => catchingUp;
+      pressBuildKey();
+      holdAlt();
+      pressBuildKey();
+      scroll(-100, { altKey: true });
+      expect(inputHandler.uiState.upgradeMultiplier).toBe(1);
+
+      paused = false;
+      catchingUp = true;
+      pressBuildKey();
+      scroll(-100, { altKey: true });
+      expect(inputHandler.uiState.upgradeMultiplier).toBe(1);
+
+      catchingUp = false;
+      pressBuildKey();
+      scroll(-100, { altKey: true });
+      expect(inputHandler.uiState.upgradeMultiplier).toBe(6);
+    });
+
+    test("lets the gameplay switch disable hotkey cycling without disabling fine adjustment", () => {
+      expect(testSettings.buildMultiplierCycle()).toBe(true);
+      testSettings.toggleBuildMultiplierCycle();
+      pressBuildKey();
+      pressBuildKey();
+      expect(inputHandler.uiState.upgradeMultiplier).toBe(1);
+      holdAlt();
+      scroll(-100, { altKey: true });
+      expect(inputHandler.uiState.upgradeMultiplier).toBe(2);
     });
   });
 

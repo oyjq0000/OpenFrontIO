@@ -11,6 +11,7 @@ export class SettingKeybind extends LitElement {
   @property({ type: String }) value = "";
   @property({ type: String }) display = "";
   @property({ type: Boolean }) easter = false;
+  @property({ type: Boolean }) allowModifiers = false;
 
   createRenderRoot() {
     return this;
@@ -100,25 +101,17 @@ export class SettingKeybind extends LitElement {
       return;
     }
 
-    // Don't capture lone modifier keys — wait for the actual key
-    if (
-      e.code === "ShiftLeft" ||
-      e.code === "ShiftRight" ||
-      e.code === "ControlLeft" ||
-      e.code === "ControlRight" ||
-      e.code === "AltLeft" ||
-      e.code === "AltRight" ||
-      e.code === "MetaLeft" ||
-      e.code === "MetaRight"
-    ) {
-      return;
-    }
+    // Ordinary shortcuts wait for the main key. A held modifier binding
+    // captures one key, including a modifier pressed on its own.
+    const isModifier = /^(Shift|Control|Alt|Meta)(Left|Right)$/.test(e.code);
+    if (isModifier && !this.allowModifiers) return;
 
     // Prevent default only for keys we're actually capturing
     e.preventDefault();
 
-    const code = e.shiftKey ? `Shift+${e.code}` : e.code;
-    const displayKey = e.shiftKey ? `Shift+${e.key.toUpperCase()}` : e.key;
+    const withShift = e.shiftKey && !this.allowModifiers;
+    const code = withShift ? `Shift+${e.code}` : e.code;
+    const displayKey = withShift ? `Shift+${e.key.toUpperCase()}` : e.key;
     const prevValue = this.value;
 
     // Temporarily set the value to the new code for validation in parent

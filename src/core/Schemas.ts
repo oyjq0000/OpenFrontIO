@@ -93,7 +93,7 @@ export type ToggleGameStartTimer = z.infer<
 >;
 
 export type Turn = z.infer<typeof TurnSchema>;
-export type GameConfig = z.infer<typeof GameConfigSchema>;
+export type GameConfig = z.infer<typeof LocalGameConfigSchema>;
 
 export type ClientMessage =
   | ClientSendWinnerMessage
@@ -155,7 +155,12 @@ export type PlayerColor = z.infer<typeof PlayerColorSchema>;
 export type PlayerSkin = z.infer<typeof PlayerSkinSchema>;
 export type PlayerCrown = z.infer<typeof PlayerCrownSchema>;
 export type PlayerEffect = z.infer<typeof PlayerEffectSchema>;
-export type GameStartInfo = z.infer<typeof GameStartInfoSchema>;
+export type GameStartInfo = Omit<
+  z.infer<typeof GameStartInfoSchema>,
+  "config"
+> & {
+  config: GameConfig;
+};
 export type GameInfo = z.infer<typeof GameInfoSchema>;
 export type PublicGames = z.infer<typeof PublicGamesSchema>;
 export type PublicGameInfo = z.infer<typeof PublicGameInfoSchema>;
@@ -555,6 +560,13 @@ export const GameConfigSchema = z.object({
       startingGold: zb.uint({ max: 1000000000 }).nullable().optional(),
     })
     .optional(),
+});
+
+// Solo uses structured-clone messages. Keep its optional fields out of the
+// existing binary multiplayer layout.
+export const SoloWinThresholdTenthsSchema = z.number().int().min(100).max(999);
+export const LocalGameConfigSchema = GameConfigSchema.extend({
+  winThresholdTenths: SoloWinThresholdTenthsSchema.optional(),
 });
 
 export const TeamSchema = z.string();

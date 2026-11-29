@@ -35,6 +35,28 @@ function withPlayers(
   return gu;
 }
 
+describe("GameView pause state", () => {
+  it("retains the last reported pause state across updates", () => {
+    const game = makeGameView();
+    expect(game.isPaused()).toBe(false);
+
+    const paused = makeEmptyGu(1);
+    paused.updates[GameUpdateType.GamePaused] = [
+      { type: GameUpdateType.GamePaused, paused: true },
+    ];
+    game.update(paused);
+    game.update(makeEmptyGu(1));
+    expect(game.isPaused()).toBe(true);
+
+    const resumed = makeEmptyGu(2);
+    resumed.updates[GameUpdateType.GamePaused] = [
+      { type: GameUpdateType.GamePaused, paused: false },
+    ];
+    game.update(resumed);
+    expect(game.isPaused()).toBe(false);
+  });
+});
+
 describe("GameView.update — players", () => {
   it("creates a PlayerView for each player in the first tick", () => {
     const game = makeGameView();

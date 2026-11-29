@@ -74,6 +74,7 @@ type TrainPlanState = {
 
 export class GameView implements GameMap {
   private lastUpdate: GameUpdateViewData | null;
+  private paused = false;
   private startTick: Tick | null = null;
   private smallIDToID = new Map<number, PlayerID>();
   private _players = new Map<PlayerID, PlayerView>();
@@ -277,6 +278,10 @@ export class GameView implements GameMap {
     return (this.lastUpdate?.pendingTurns ?? 0) > 1;
   }
 
+  public isPaused(): boolean {
+    return this.paused;
+  }
+
   public update(gu: GameUpdateViewData) {
     // Unit set/ownership changes below; rebuild the owner index on demand.
     this._unitsByOwnerStale = true;
@@ -288,6 +293,10 @@ export class GameView implements GameMap {
     this.toDelete.clear();
 
     this.lastUpdate = gu;
+    const pauseUpdates = gu.updates[GameUpdateType.GamePaused];
+    if (pauseUpdates?.length) {
+      this.paused = pauseUpdates[pauseUpdates.length - 1].paused;
+    }
 
     this.updatedTiles = [];
     this.updatedTerrainTiles = [];
