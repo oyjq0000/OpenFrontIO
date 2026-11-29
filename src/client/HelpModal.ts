@@ -15,6 +15,19 @@ import { LOCAL_ONLY_FORK } from "./LocalFork";
 import { Platform } from "./Platform";
 import { TroubleshootingModal } from "./TroubleshootingModal";
 
+// Typing in a touch device's text field can come from its on-screen keyboard.
+const NON_TEXT_INPUT_TYPES = new Set([
+  "button",
+  "checkbox",
+  "color",
+  "file",
+  "image",
+  "radio",
+  "range",
+  "reset",
+  "submit",
+]);
+
 export function shouldRenderHelpVideo(
   localOnly: boolean = LOCAL_ONLY_FORK,
 ): boolean {
@@ -28,6 +41,34 @@ export class HelpModal extends BaseModal {
   @state() private keybinds: Record<string, string> = this.getKeybinds();
   @query("#tutorial-video-iframe") private videoIframe?: HTMLIFrameElement;
   @query("#tutorial-video-player") private videoPlayer?: HTMLVideoElement;
+  @state() private keyboardDetected = false;
+
+  connectedCallback() {
+    super.connectedCallback();
+    window.addEventListener("keydown", this.detectKeyboard, { capture: true });
+  }
+
+  disconnectedCallback() {
+    window.removeEventListener("keydown", this.detectKeyboard, {
+      capture: true,
+    });
+    super.disconnectedCallback();
+  }
+
+  private detectKeyboard = (event: KeyboardEvent): void => {
+    if (this.keyboardDetected || !Platform.isTouch || event.isComposing) return;
+    const target = event.composedPath()[0];
+    if (
+      target instanceof HTMLElement &&
+      (target.isContentEditable ||
+        target instanceof HTMLTextAreaElement ||
+        (target instanceof HTMLInputElement &&
+          !NON_TEXT_INPUT_TYPES.has(target.type)))
+    ) {
+      return;
+    }
+    this.keyboardDetected = true;
+  };
 
   private getKeybinds(): Record<string, string> {
     return new UserSettings().keybinds(Platform.isMac);
@@ -138,6 +179,7 @@ export class HelpModal extends BaseModal {
 
   protected renderBody() {
     const keybinds = this.keybinds;
+    const hideHotkeys = Platform.isTouch && !this.keyboardDetected;
 
     return html`
       <div
@@ -212,20 +254,20 @@ export class HelpModal extends BaseModal {
               </p>
               <button
                 id="troubleshooting-button"
-                class="hover:bg-white/5 px-6 py-2 text-xs font-bold transition-all duration-200 rounded-lg uppercase tracking-widest bg-malibu-blue/20 text-aquarius border border-malibu-blue/30 shadow-[var(--shadow-malibu-blue)]"
+                class="w-full sm:w-fit max-w-full hover:bg-white/5 px-4 sm:px-6 py-2 text-sm sm:text-xs font-bold transition-all duration-200 rounded-lg uppercase tracking-widest bg-malibu-blue/20 text-aquarius border border-malibu-blue/30 shadow-[var(--shadow-malibu-blue)] whitespace-normal break-words text-center"
                 data-page="page-troubleshooting"
-                @click="${this.openTroubleshooting}"
-                data-i18n="main.go_to_troubleshooting"
+                @click=${this.openTroubleshooting}
               >
-                <span
-                  class="relative z-10 text-2xl"
-                  data-i18n="main.go_to_troubleshooting"
-                ></span>
+                ${translateText("main.go_to_troubleshooting")}
               </button>
             </div>
           </section>
           <!-- Hotkeys Section -->
-          <div class="flex items-center gap-3 mb-3">
+          <div
+            id="help-hotkeys-heading"
+            class="flex items-center gap-3 mb-3"
+            ?hidden=${hideHotkeys}
+          >
             <div class="text-blue-400">
               <svg
                 xmlns="http://www.w3.org/2000/svg"
@@ -259,7 +301,9 @@ export class HelpModal extends BaseModal {
             ></div>
           </div>
           <section
+            id="help-hotkeys-content"
             class="bg-white/5 rounded-xl border border-white/10 overflow-hidden"
+            ?hidden=${hideHotkeys}
           >
             <div class="pt-2 pb-4 px-4 overflow-x-auto">
               <table class="w-full text-sm border-separate border-spacing-y-1">

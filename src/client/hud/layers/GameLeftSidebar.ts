@@ -105,6 +105,12 @@ export class GameLeftSidebar extends LitElement implements Controller {
     this.isTeamStatsShown = !this.isTeamStatsShown;
   }
 
+  private handleLeaderboardMouseDown = (event: MouseEvent): void => {
+    event.preventDefault();
+    const active = document.activeElement;
+    if (active instanceof HTMLElement) active.blur();
+  };
+
   private get isTeamGame(): boolean {
     return this.game?.config().gameConfig().gameMode === GameMode.Team;
   }
@@ -120,12 +126,17 @@ export class GameLeftSidebar extends LitElement implements Controller {
         <div class="flex items-center gap-4 xl:gap-6 text-white">
           <div
             class="cursor-pointer p-0.5 bg-gray-700/50 hover:bg-gray-600 border rounded-md border-slate-500 transition-colors"
-            @click=${this.togglePlayerStats}
+            @mousedown=${this.handleLeaderboardMouseDown}
+            @click=${(event: MouseEvent) => {
+              if (event.detail > 0) (event.currentTarget as HTMLElement).blur();
+              this.togglePlayerStats();
+            }}
             role="button"
             tabindex="0"
             @keydown=${(e: KeyboardEvent) => {
               if (e.key === "Enter" || e.key === " " || e.code === "Space") {
                 e.preventDefault();
+                e.stopPropagation();
                 this.togglePlayerStats();
               }
             }}
@@ -144,7 +155,12 @@ export class GameLeftSidebar extends LitElement implements Controller {
             ? html`
                 <div
                   class="cursor-pointer p-0.5 bg-gray-700/50 hover:bg-gray-600 border rounded-md border-slate-500 transition-colors"
-                  @click=${this.toggleTeamStats}
+                  @mousedown=${this.handleLeaderboardMouseDown}
+                  @click=${(event: MouseEvent) => {
+                    if (event.detail > 0)
+                      (event.currentTarget as HTMLElement).blur();
+                    this.toggleTeamStats();
+                  }}
                   role="button"
                   tabindex="0"
                   @keydown=${(e: KeyboardEvent) => {
@@ -154,6 +170,7 @@ export class GameLeftSidebar extends LitElement implements Controller {
                       e.code === "Space"
                     ) {
                       e.preventDefault();
+                      e.stopPropagation();
                       this.toggleTeamStats();
                     }
                   }}

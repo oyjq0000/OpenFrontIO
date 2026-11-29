@@ -214,7 +214,12 @@ export class TroubleshootingModal extends BaseModal {
     return `${rendering.type}`;
   }
 
-  public close(): void {
+  public close(args?: Record<string, unknown>): void {
+    if (args?.skipInlineNavigation === true) {
+      super.close(args);
+      return;
+    }
+
     // Override BaseModal.close() to navigate back to Help (this modal is
     // opened from inside HelpModal), not to page-play like other inline modals.
     this.unregisterEscapeHandler();
