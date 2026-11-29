@@ -90,6 +90,7 @@ const DEFAULT_OPTIONS = {
   doomsdayClockSpeed: "normal" as DoomsdayClockSpeed,
   overtime: false,
   overtimeStartMinutes: undefined as number | undefined,
+  winThresholdTenths: undefined as number | undefined,
 } as const;
 
 // A map earns achievements only if it has nations to conquer — the same rule
@@ -181,7 +182,8 @@ export class SinglePlayerModal extends BaseModal {
   @state() private overtime: boolean = DEFAULT_OPTIONS.overtime;
   @state() private overtimeStartMinutes: number | undefined =
     DEFAULT_OPTIONS.overtimeStartMinutes;
-  @state() private winThresholdTenths?: number;
+  @state() private winThresholdTenths: number | undefined =
+    DEFAULT_OPTIONS.winThresholdTenths;
   @state() private presetsOpen = false;
   @state() private presets: SoloPreset[] = [];
   @state() private presetName = "";
@@ -459,7 +461,7 @@ export class SinglePlayerModal extends BaseModal {
 
   private loadPreset(preset: SoloPreset) {
     const { nations, ...options } = preset.options;
-    Object.assign(this, options);
+    Object.assign(this, DEFAULT_OPTIONS, options);
     this.selectedMap = options.useRandomMap
       ? getRandomMapType()
       : options.selectedMap;

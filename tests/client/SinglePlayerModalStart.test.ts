@@ -110,6 +110,30 @@ describe("SinglePlayerModal start", () => {
     expect(readSoloPresets()).toEqual([]);
   });
 
+  it("clears optional values when loading a stored default preset", () => {
+    const modal = createModal();
+    expect(saveSoloPreset("Default", modal.getPresetOptions())).toHaveLength(1);
+    const [preset] = readSoloPresets();
+    expect(preset.options).not.toHaveProperty("winThresholdTenths");
+
+    modal.maxTimerValue = 30;
+    modal.goldMultiplierValue = 2;
+    modal.startingGoldValue = 10;
+    modal.customAllianceMinutes = 4;
+    modal.overtimeStartMinutes = 20;
+    modal.winThresholdTenths = 497;
+    modal.loadPreset(preset);
+
+    expect(modal.getPresetOptions()).toMatchObject({
+      maxTimerValue: undefined,
+      goldMultiplierValue: undefined,
+      startingGoldValue: undefined,
+      customAllianceMinutes: undefined,
+      overtimeStartMinutes: undefined,
+      winThresholdTenths: undefined,
+    });
+  });
+
   it("keeps the active preset and slider edit when older map requests resolve", async () => {
     const modal = createModal();
     const defaultOptions = modal.getPresetOptions();
