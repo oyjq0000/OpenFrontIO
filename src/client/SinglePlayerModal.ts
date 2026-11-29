@@ -24,7 +24,7 @@ import { responseHasLinkedIdentity } from "./AccountIdentity";
 import "./components/baseComponents/Button";
 import "./components/baseComponents/Modal";
 import { BaseModal } from "./components/BaseModal";
-import "./components/GameConfigSettings";
+import { GameConfigSettings } from "./components/GameConfigSettings";
 import { MEDAL_ORDER, medalIcon } from "./components/map/Medals";
 import "./components/ToggleInputCard";
 import { modalHeader } from "./components/ui/ModalHeader";
@@ -1171,7 +1171,10 @@ export class SinglePlayerModal extends BaseModal {
           translateText("single_modal.max_timer_invalid") ||
             "Please enter a valid max timer value (1-120 minutes)",
         );
-        // Focus the input
+        const settings = this.querySelector("game-config-settings");
+        if (settings instanceof GameConfigSettings) {
+          await settings.revealAdvancedSettings();
+        }
         const input = this.getEndTimerInput();
         if (input) {
           input.focus();

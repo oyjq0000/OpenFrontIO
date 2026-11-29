@@ -249,6 +249,11 @@ export class GameConfigSettings extends LitElement {
     return this;
   }
 
+  public async revealAdvancedSettings(): Promise<void> {
+    this.advancedExpanded = true;
+    await this.updateComplete;
+  }
+
   private emit<T>(name: string, detail: T) {
     this.dispatchEvent(
       new CustomEvent(name, {
