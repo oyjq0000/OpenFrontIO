@@ -680,6 +680,7 @@ export class BuildPreviewController implements Controller {
   private removeGhostStructure() {
     this.clearGhostStructure();
     this.uiState.ghostStructure = null;
+    this.uiState.upgradeMultiplier = 1;
   }
 
   private resolveGhostRangeLevel(

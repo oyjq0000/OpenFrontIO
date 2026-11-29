@@ -1,5 +1,9 @@
 import { EventBus, GameEvent } from "../core/EventBus";
-import { PlayerBuildableUnitType, UnitType } from "../core/game/Game";
+import {
+  MAX_UPGRADE_AMOUNT,
+  PlayerBuildableUnitType,
+  UnitType,
+} from "../core/game/Game";
 import {
   KEYBINDS_KEY,
   USER_SETTINGS_CHANGED_EVENT,
@@ -758,6 +762,7 @@ export class InputHandler {
             this.keybinds.boxSelectWarships,
             this.keybinds.emojiMenuModifier,
             this.keybinds.buildMenuModifier,
+            this.keybinds.buildScrollModifier,
             this.keybinds.altKey,
           ].includes(e.code)
         ) {
@@ -781,6 +786,9 @@ export class InputHandler {
         const isTextInput = this.isTextInputTarget(e.target);
         if (isTextInput && !this.activeKeys.has(e.code)) {
           return;
+        }
+        if (e.code === "AltLeft" && this.activeKeys.has(e.code)) {
+          e.preventDefault();
         }
 
         // When the meta (cmd) or ctrl key is released, any keys that were held
@@ -974,6 +982,26 @@ export class InputHandler {
 
   private onScroll(event: WheelEvent) {
     if (!event.shiftKey) {
+      if (this.activeKeys.has(this.keybinds.buildScrollModifier)) {
+        const delta = event.deltaY || event.deltaX;
+        const minDelta = event.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? 2 : 0;
+        if (
+          Math.abs(delta) > minDelta &&
+          this.uiState.ghostStructure !== null &&
+          this.canUseBuildKeybinds() &&
+          this.canAdjustBuildMultiplier()
+        ) {
+          const amount =
+            (this.uiState.upgradeMultiplier ?? 1) + (delta > 0 ? -1 : 1);
+          this.uiState.upgradeMultiplier = Math.max(
+            1,
+            Math.min(MAX_UPGRADE_AMOUNT, amount),
+          );
+        }
+        return;
+      }
+      if (event.altKey) return;
+
       const realCtrl =
         this.activeKeys.has("ControlLeft") ||
         this.activeKeys.has("ControlRight");
@@ -1124,12 +1152,27 @@ export class InputHandler {
       this.uiState.ghostStructure === ghostStructure &&
       ghostStructure !== null
     ) {
-      this.uiState.upgradeMultiplier =
-        this.uiState.upgradeMultiplier === 1 ? 5 : 1;
+      if (
+        !this.userSettings.buildMultiplierCycle() ||
+        !this.canAdjustBuildMultiplier()
+      ) {
+        return;
+      }
+      const current = this.uiState.upgradeMultiplier ?? 1;
+      const next = current === 1 ? 5 : current + 5;
+      this.uiState.upgradeMultiplier = next > MAX_UPGRADE_AMOUNT ? 1 : next;
     } else {
       this.uiState.upgradeMultiplier = 1;
       this.uiState.ghostStructure = ghostStructure;
     }
+  }
+
+  private canAdjustBuildMultiplier(): boolean {
+    return (
+      this.gameView.updatesSinceLastTick() !== null &&
+      !this.gameView.isCatchingUp() &&
+      !this.gameView.isPaused()
+    );
   }
 
   /**

@@ -3,18 +3,18 @@
 exports[`trade ship scenarios > a thousand ports each, giant map 1`] = `
 {
   "a": {
-    "arrivalsPerMinute": 146.4,
-    "goldPerMinute": 63040000,
-    "shipsArrived": 1464,
-    "shipsSent": 1506,
-    "tradeGold": 630442300n,
+    "arrivalsPerMinute": 146.5,
+    "goldPerMinute": 63060000,
+    "shipsArrived": 1465,
+    "shipsSent": 1507,
+    "tradeGold": 630558999n,
   },
   "b": {
     "arrivalsPerMinute": 135.9,
-    "goldPerMinute": 63040000,
+    "goldPerMinute": 63060000,
     "shipsArrived": 1359,
     "shipsSent": 1462,
-    "tradeGold": 630442300n,
+    "tradeGold": 630558999n,
   },
   "goldPerTrade": 223300,
 }

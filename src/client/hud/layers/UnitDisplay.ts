@@ -286,8 +286,10 @@ export class UnitDisplay extends LitElement implements Controller {
           @click=${() => {
             if (selected) {
               this.uiState.ghostStructure = null;
+              this.uiState.upgradeMultiplier = 1;
             } else if (this.canBuild(unitType)) {
               this.uiState.ghostStructure = unitType;
+              this.uiState.upgradeMultiplier = 1;
             }
             this.requestUpdate();
           }}

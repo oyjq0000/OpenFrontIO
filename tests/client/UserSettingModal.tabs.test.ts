@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
 import en from "../../resources/lang/en.json";
+import type { SettingToggle } from "../../src/client/components/baseComponents/setting/SettingToggle";
 import { modalRouter } from "../../src/client/ModalRouter";
 import type { UIState } from "../../src/client/UIState";
 import "../../src/client/UserSettingModal";
 import type { UserSettingModal } from "../../src/client/UserSettingModal";
-import { UserSettings } from "../../src/core/game/UserSettings";
+import { KEYBINDS_KEY, UserSettings } from "../../src/core/game/UserSettings";
 
 type TestModal = UserSettingModal & {
   updateComplete: Promise<unknown>;
@@ -90,6 +91,7 @@ describe("user-setting tabs", () => {
   const GAMEPLAY_CONTROLS = [
     "#alert-frame-toggle",
     "#cursor_cost_label-toggle",
+    "#build-multiplier-cycle-toggle",
     "#left-click-toggle",
     "#anonymous-names-toggle",
     "#lobby-id-visibility-toggle",
@@ -138,6 +140,62 @@ describe("user-setting tabs", () => {
     el.open({ tab: "graphics" });
     await el.updateComplete;
     expect(el.activeTab).toBe("graphics");
+  });
+
+  it("accepts a separate Alt modifier and leaves both Shift keys for attack ratio", async () => {
+    const settings = new UserSettings();
+    settings.removeCached(KEYBINDS_KEY, false);
+    try {
+      const el = await mount(false);
+      el.open({ tab: "keybinds" });
+      await el.updateComplete;
+      const editor = el.querySelector(
+        'setting-keybind[action="buildScrollModifier"]',
+      );
+      const button = editor?.querySelector<HTMLElement>('[role="button"]');
+      expect(button).toBeDefined();
+
+      const rebind = async (code: string, key: string) => {
+        button!.click();
+        button!.dispatchEvent(
+          new KeyboardEvent("keydown", { code, key, bubbles: true }),
+        );
+        await el.updateComplete;
+      };
+
+      await rebind("AltRight", "Alt");
+      expect(settings.keybinds(false).buildScrollModifier).toBe("AltRight");
+      await rebind("ShiftRight", "Shift");
+      expect(settings.keybinds(false).buildScrollModifier).toBe("AltRight");
+      await rebind("ShiftLeft", "Shift");
+      expect(settings.keybinds(false).buildScrollModifier).toBe("AltRight");
+      await rebind("AltLeft", "Alt");
+      expect(settings.keybinds(false).buildScrollModifier).toBe("AltLeft");
+    } finally {
+      settings.removeCached(KEYBINDS_KEY, false);
+    }
+  });
+
+  it("resets an active multiplier when hotkey cycling is turned off", async () => {
+    const settings = new UserSettings();
+    const key = "settings.buildMultiplierCycle";
+    settings.removeCached(key, false);
+    try {
+      const el = await mount(false);
+      el.uiState = { upgradeMultiplier: 50 } as UIState;
+      el.open({ tab: "gameplay" });
+      await el.updateComplete;
+      const toggle = el.querySelector<SettingToggle>(
+        "setting-toggle#build-multiplier-cycle-toggle",
+      );
+      expect(toggle?.checked).toBe(true);
+      await toggle!.updateComplete;
+      toggle!.querySelector<HTMLInputElement>("input")!.click();
+      expect(settings.buildMultiplierCycle()).toBe(false);
+      expect(el.uiState.upgradeMultiplier).toBe(1);
+    } finally {
+      settings.removeCached(key, false);
+    }
   });
 
   it("re-reads keybinds on every open, so two instances never diverge", async () => {

@@ -1,5 +1,6 @@
 import { html, LitElement } from "lit";
 import { customElement, state } from "lit/decorators.js";
+import { UserSettings } from "../../core/game/UserSettings";
 import {
   attributionUrl,
   GAME_TITLE,
@@ -11,10 +12,13 @@ import {
   UPSTREAM_BASELINE_SHA,
   upstreamBaselineUrl,
 } from "../LocalFork";
+import { generateRandomPlayerName } from "../PlayerName";
+import { translateText } from "../Utils";
 
 @customElement("play-page")
 export class PlayPage extends LitElement {
   @state() private playerName = "Player";
+  private readonly userSettings = new UserSettings();
 
   createRenderRoot() {
     return this;
@@ -33,6 +37,15 @@ export class PlayPage extends LitElement {
     const input = event.currentTarget as HTMLInputElement;
     this.playerName = setLocalPlayerName(input.value);
     input.value = this.playerName;
+  }
+
+  private randomizePlayerName() {
+    this.playerName = setLocalPlayerName(
+      generateRandomPlayerName(
+        this.userSettings.randomNameStyle(),
+        this.playerName,
+      ),
+    );
   }
 
   render() {
@@ -84,18 +97,28 @@ export class PlayPage extends LitElement {
           </p>
         </div>
 
-        <label
+        <div
           class="flex w-full max-w-sm flex-col gap-2 text-left text-sm text-white/70"
         >
-          Player name
-          <input
-            class="rounded-xl border border-white/15 bg-black/30 px-4 py-3 text-white outline-none focus:border-sky-400"
-            maxlength="20"
-            .value=${this.playerName}
-            @change=${this.updatePlayerName}
-            autocomplete="off"
-          />
-        </label>
+          <label for="realmspan-player-name">Player name</label>
+          <div class="flex gap-2">
+            <input
+              id="realmspan-player-name"
+              class="min-w-0 flex-1 rounded-xl border border-white/15 bg-black/30 px-4 py-3 text-white outline-none focus:border-sky-400"
+              maxlength="20"
+              .value=${this.playerName}
+              @change=${this.updatePlayerName}
+              autocomplete="off"
+            />
+            <button
+              type="button"
+              class="rounded-xl border border-white/15 bg-white/5 px-3 font-semibold text-white transition hover:bg-white/10"
+              @click=${this.randomizePlayerName}
+            >
+              ${translateText("username.random_name")}
+            </button>
+          </div>
+        </div>
 
         <div class="grid w-full max-w-3xl gap-3 sm:grid-cols-3">
           <button

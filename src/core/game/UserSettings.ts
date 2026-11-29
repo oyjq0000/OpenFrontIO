@@ -13,6 +13,7 @@ import {
 // DesktopShell.ts imports nothing, so this cannot introduce an import cycle
 // (verified with madge: 58 cycles before and after, none involving it).
 import { isDesktopShell } from "../../client/DesktopShell";
+import type { RandomNameStyle } from "../../client/PlayerName";
 import { Cosmetics } from "../CosmeticSchemas";
 import { PlayerPattern } from "../Schemas";
 
@@ -46,6 +47,7 @@ export function getDefaultKeybinds(isMac: boolean): Record<string, string> {
     moveDown: "KeyS",
     moveRight: "KeyD",
     buildMenuModifier: isMac ? "MetaLeft" : "ControlLeft",
+    buildScrollModifier: "AltLeft",
     emojiMenuModifier: "AltLeft",
     boxSelectWarships: "ShiftLeft",
     shiftKey: "ShiftLeft",
@@ -390,6 +392,16 @@ export class UserSettings {
     return this.getBool("settings.alertFrame", true);
   }
 
+  randomNameStyle(): RandomNameStyle {
+    return this.getCached("settings.randomNameStyle") === "tribe"
+      ? "tribe"
+      : "anon";
+  }
+
+  setRandomNameStyle(style: RandomNameStyle): void {
+    this.setCached("settings.randomNameStyle", style);
+  }
+
   anonymousNames() {
     return this.getBool("settings.anonymousNames", false);
   }
@@ -437,6 +449,14 @@ export class UserSettings {
   cursorCostLabel() {
     const legacy = this.getBool("settings.ghostPricePill", true);
     return this.getBool("settings.cursorCostLabel", legacy);
+  }
+
+  buildMultiplierCycle(): boolean {
+    return this.getBool("settings.buildMultiplierCycle", true);
+  }
+
+  toggleBuildMultiplierCycle(): void {
+    this.setBool("settings.buildMultiplierCycle", !this.buildMultiplierCycle());
   }
 
   toggleLeftClickOpenMenu() {
