@@ -28,16 +28,15 @@ export function initNavigation() {
         (visibleModal as any).isOpen() &&
         typeof (visibleModal as any).close === "function"
       ) {
-        (visibleModal as any).close();
-      } else {
-        visibleModal.classList.add("hidden");
-        visibleModal.classList.remove("block");
+        // This call already owns navigation. Close the outgoing modal without
+        // running its return route inside the page switch.
+        (visibleModal as any).close({ skipInlineNavigation: true });
       }
+      visibleModal.classList.add("hidden");
+      visibleModal.classList.remove("block");
     }
 
-    // Inline pages scroll inside their modal, not the document (see
-    // styles.css). Set after closing the previous modal: an inline modal's
-    // close() re-enters showPage("page-play"), which would clear this.
+    // Inline pages scroll inside their modal instead of the document.
     document.body.classList.toggle("page-open", pageId !== "page-play");
 
     // Handle page-play separately (it's not a page-content element)

@@ -363,7 +363,21 @@ class Client {
           document.querySelector("single-player-modal") as SinglePlayerModal
         )?.startSoloWithGuide();
       });
+    } else {
+      modalRouter.routeFromHash();
     }
+
+    window.addEventListener("hashchange", (event) => {
+      if (this.joinInFlight || this.localSingleplayerActive) return;
+
+      const hadModal = new URLSearchParams(
+        new URL(event.oldURL).hash.slice(1),
+      ).has("modal");
+      const routed = modalRouter.routeFromHash();
+      if (!window.location.hash && (hadModal || routed)) {
+        window.showPage?.("page-play");
+      }
+    });
 
     window.addEventListener("beforeunload", () => {
       this.lobbyHandle?.stop(true);

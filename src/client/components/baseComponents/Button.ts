@@ -66,7 +66,7 @@ export class OButton extends LitElement {
       case "md":
         return "py-3 px-4 text-base lg:text-lg";
       case "lg":
-        return "py-4 px-6 text-lg lg:text-xl";
+        return "py-4 px-6 text-lg lg:text-xl compact:py-2.5 compact:text-base";
     }
   }
 

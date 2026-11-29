@@ -1,9 +1,16 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import {
+  BuildPreviewController,
   samThreatensNukePreview,
   shouldPreserveGhostAfterBuild,
 } from "../../../src/client/controllers/BuildPreviewController";
+import type { MapRenderer } from "../../../src/client/render/gl";
+import type { TransformHandler } from "../../../src/client/TransformHandler";
+import type { UIState } from "../../../src/client/UIState";
+import type { GameView } from "../../../src/client/view";
+import { EventBus } from "../../../src/core/EventBus";
 import { UnitType } from "../../../src/core/game/Game";
+import { UserSettings } from "../../../src/core/game/UserSettings";
 
 describe("BuildPreviewController ghost preservation (locked nuke / Enter confirm)", () => {
   describe("shouldPreserveGhostAfterBuild", () => {
@@ -32,6 +39,48 @@ describe("BuildPreviewController ghost preservation (locked nuke / Enter confirm
       expect(shouldPreserveGhostAfterBuild(UnitType.MIRV)).toBe(false);
     });
   });
+});
+
+describe("BuildPreviewController after losing the last missile silo", () => {
+  test.each([
+    UnitType.AtomBomb,
+    UnitType.HydrogenBomb,
+    UnitType.MIRV,
+    UnitType.City,
+  ])(
+    "reconciles the active %s preview with the player's remaining silos",
+    (type) => {
+      const units = vi.fn().mockReturnValue([{}]);
+      const game = { myPlayer: () => ({ units }) } as unknown as GameView;
+      const uiState = { ghostStructure: type } as UIState;
+      const updateGhostPreview = vi.fn();
+      const updateNukeTrajectory = vi.fn();
+      const controller = new BuildPreviewController(
+        game,
+        new EventBus(),
+        uiState,
+        {} as TransformHandler,
+        { updateGhostPreview, updateNukeTrajectory } as unknown as MapRenderer,
+        new UserSettings(),
+      );
+      vi.spyOn(controller, "renderGhost").mockImplementation(() => {});
+      controller.tick();
+      expect(uiState.ghostStructure).toBe(type);
+
+      units.mockReturnValue([]);
+      controller.tick();
+
+      if (type === UnitType.City) {
+        expect(uiState.ghostStructure).toBe(UnitType.City);
+        expect(updateGhostPreview).not.toHaveBeenCalled();
+      } else {
+        expect(units).toHaveBeenCalledWith(UnitType.MissileSilo);
+        expect(uiState.ghostStructure).toBeNull();
+        expect(updateGhostPreview).toHaveBeenCalledWith(null);
+        expect(updateNukeTrajectory).toHaveBeenCalledWith(null);
+      }
+    },
+  );
 });
 
 describe("samThreatensNukePreview (nuke trajectory threat set, #4226)", () => {

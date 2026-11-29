@@ -1,3 +1,4 @@
+import { vi } from "vitest";
 import { GameLeftSidebar } from "../src/client/hud/layers/GameLeftSidebar";
 import type { PlayerStats } from "../src/client/hud/layers/PlayerStats";
 import type { TeamStats } from "../src/client/hud/layers/TeamStats";
@@ -87,6 +88,57 @@ describe("GameLeftSidebar", () => {
     expect(playerStats.querySelector(".stats-table-row")).not.toBeNull();
 
     sidebar.remove();
+  });
+
+  it("keeps keyboard activation while releasing focus from pointer clicks", async () => {
+    const game = {
+      config: () => ({ gameConfig: () => ({ gameMode: GameMode.FFA }) }),
+      gameID: () => "test-game",
+      myPlayer: () => null,
+      playerViews: () => [],
+    } as unknown as GameView;
+    const sidebar = new GameLeftSidebar();
+    sidebar.game = game;
+    document.body.append(sidebar);
+    sidebar.init();
+    await sidebar.updateComplete;
+
+    const button = sidebar.querySelector<HTMLElement>('[role="button"]')!;
+    const playerStats = sidebar.querySelector("player-stats") as PlayerStats;
+    button.focus();
+    const mouseDown = new MouseEvent("mousedown", {
+      bubbles: true,
+      cancelable: true,
+    });
+    button.dispatchEvent(mouseDown);
+    expect(mouseDown.defaultPrevented).toBe(true);
+    expect(document.activeElement).not.toBe(button);
+
+    button.focus();
+    button.dispatchEvent(new MouseEvent("click", { detail: 1 }));
+    await sidebar.updateComplete;
+    expect(document.activeElement).not.toBe(button);
+    expect(playerStats.visible).toBe(true);
+
+    const windowKeydown = vi.fn();
+    window.addEventListener("keydown", windowKeydown, { once: true });
+    try {
+      button.focus();
+      button.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: " ",
+          code: "Space",
+          bubbles: true,
+        }),
+      );
+      await sidebar.updateComplete;
+      expect(document.activeElement).toBe(button);
+      expect(playerStats.visible).toBe(false);
+      expect(windowKeydown).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("keydown", windowKeydown);
+      sidebar.remove();
+    }
   });
 
   it("stacks the player and team stats tables vertically at every width", async () => {

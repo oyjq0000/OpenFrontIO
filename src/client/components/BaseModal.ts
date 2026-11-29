@@ -237,7 +237,7 @@ export abstract class BaseModal extends LitElement {
 
     if (this.inline) {
       this.style.pointerEvents = "none";
-      if (window.showPage) {
+      if (args?.skipInlineNavigation !== true) {
         window.showPage?.("page-play");
       }
     } else {

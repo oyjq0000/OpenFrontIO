@@ -189,6 +189,7 @@ export class BuildPreviewController implements Controller {
    */
   private syncGhostState(): void {
     const target = this.uiState.ghostStructure;
+    if (target !== null && this.cancelNukeWithoutSilo(target)) return;
     if (this.ghostUnit) {
       if (target === null) {
         this.removeGhostStructure();
@@ -199,6 +200,22 @@ export class BuildPreviewController implements Controller {
     } else if (target !== null) {
       this.createGhostStructure(target);
     }
+  }
+
+  private cancelNukeWithoutSilo(type: UnitType): boolean {
+    if (
+      type !== UnitType.AtomBomb &&
+      type !== UnitType.HydrogenBomb &&
+      type !== UnitType.MIRV
+    ) {
+      return false;
+    }
+
+    const silos = this.game.myPlayer()?.units(UnitType.MissileSilo);
+    if (silos?.length !== 0) return false;
+
+    this.removeGhostStructure();
+    return true;
   }
 
   renderGhost() {
@@ -523,7 +540,12 @@ export class BuildPreviewController implements Controller {
   }
 
   private createStructure(e: MouseUpEvent) {
-    if (!this.ghostUnit) return;
+    if (
+      !this.ghostUnit ||
+      this.cancelNukeWithoutSilo(this.ghostUnit.buildableUnit.type)
+    ) {
+      return;
+    }
     if (
       this.ghostUnit.buildableUnit.canBuild === false &&
       this.ghostUnit.buildableUnit.canUpgrade === false

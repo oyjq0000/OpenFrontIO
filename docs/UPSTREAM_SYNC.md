@@ -50,3 +50,21 @@ The initial baseline remains unchanged for provenance. Exact corresponding sourc
 - DEFER `fac309acc80359702ce0996372ac99e5d9d8dd3f` (large `packages/engine` refactor), onboarding overlay/tutorial (requires engine/UI port and local-entry-point review), and new maps (require asset/route/license checks). These are separate future upgrades, not included in this release.
 - Focused verification: `npx tsc --noEmit` passed; `npx vitest run Nation --reporter=dot` passed 18 files / 228 tests. Full Windows `npm test` is not a reliable Linux shell-script gate because `tests/UpdateFlagLatest.test.ts` requires `jq`; Linux CI remains mandatory before merge/deploy.
 - Preserve local no-account/no-multiplayer behavior, third-party asset audit, same-origin runtime, `/games/realmspan/` base path, and QuestHub Bridge contract.
+
+## 2026-11-29 local play and Help
+
+Selectively ported changes from OpenFront v0.36.0–v0.36.9 to the
+Realmspan single-player fork:
+
+- #6309, `a26f6ff52e5cdb3bca14617d08c101d6c25d2888`: keep the Troubleshooting label readable on short or narrow screens and show keyboard shortcuts on touch devices when a keyboard is used.
+- #6318, `a0abccc9d94b8ea336e9c210a0199dcd7bba9890`: make room for the Solo map picker by shrinking the start footer on short viewports.
+- #6445, `360d1f652e62ad1de0c95bd2a810c061d73ec8a6`: keep mouse clicks on the in-game leaderboard from trapping the Space key while retaining keyboard access to the control.
+- #6307, `25657f6aaab30332e1531c86b8dd35d1437cf1ea`: clear the targeting preview for atom bombs, hydrogen bombs and MIRVs when the player has no missile silo.
+
+Realmspan also restores local modal routing for the direct `#modal=help`
+entry and browser navigation between local pages. Guided tutorial and solo
+matches still start through the local single-player bootstrap.
+
+The upstream engine migration, new maps and music, account-backed saves,
+replays, online systems, and shop changes were not included. This update
+introduces no new assets, npm dependencies, or network destinations.
