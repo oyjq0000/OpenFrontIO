@@ -13,7 +13,6 @@ import {
   upstreamBaselineUrl,
 } from "../LocalFork";
 import { generateRandomPlayerName } from "../PlayerName";
-import { translateText } from "../Utils";
 
 @customElement("play-page")
 export class PlayPage extends LitElement {
@@ -114,8 +113,9 @@ export class PlayPage extends LitElement {
               type="button"
               class="rounded-xl border border-white/15 bg-white/5 px-3 font-semibold text-white transition hover:bg-white/10"
               @click=${this.randomizePlayerName}
+              data-i18n="username.random_name"
             >
-              ${translateText("username.random_name")}
+              Random name
             </button>
           </div>
         </div>
