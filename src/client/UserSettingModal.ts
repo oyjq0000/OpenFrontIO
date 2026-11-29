@@ -1730,7 +1730,7 @@ export class UserSettingModal extends BaseModal {
         ]}
         .value=${this.userSettings.randomNameStyle()}
         @change=${(event: CustomEvent<{ value: string }>) => {
-          const value = event.detail.value;
+          const value = event.detail?.value;
           if (value === "tribe" || value === "anon") {
             this.userSettings.setRandomNameStyle(value);
             this.requestUpdate();
