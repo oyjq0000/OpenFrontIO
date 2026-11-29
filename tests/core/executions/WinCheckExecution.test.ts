@@ -2,6 +2,7 @@ import { WinCheckExecution } from "../../../src/core/execution/WinCheckExecution
 import {
   ColoredTeams,
   GameMode,
+  GameType,
   Player,
   PlayerInfo,
   PlayerType,
@@ -660,6 +661,61 @@ describe("WinCheckExecution - Overtime", () => {
     winCheck.checkWinnerFFA();
     expect(setWinnerSpy).toHaveBeenCalledWith(nation, expect.anything());
     expect(winCheck.isActive()).toBe(false);
+  });
+});
+
+describe("WinCheckExecution - custom Solo win threshold", () => {
+  test("wins only after crossing the exact configured land share", async () => {
+    const game = await setup("big_plains", { winThresholdTenths: 755 });
+    game.addPlayer(playerInfo("Leader", PlayerType.Nation));
+    const leader = game.player("Leader");
+    const thresholdTiles = (game.numLandTiles() * 755) / 1000;
+    let nextTile: number | undefined;
+    game.map().forEachTile((tile) => {
+      if (!game.map().isLand(tile)) return;
+      if (leader.numTilesOwned() < thresholdTiles) {
+        leader.conquer(tile);
+      } else {
+        nextTile ??= tile;
+      }
+    });
+    expect(leader.numTilesOwned() * 1000).toBe(game.numLandTiles() * 755);
+
+    const winCheck = new WinCheckExecution();
+    winCheck.init(game, 0);
+    winCheck.checkWinnerFFA();
+    expect(game.getWinner()).toBeNull();
+
+    expect(nextTile).toBeDefined();
+    leader.conquer(nextTile!);
+    winCheck.checkWinnerFFA();
+    expect(game.getWinner()).toBe(leader);
+  });
+
+  test("Overtime starts at the chosen tenth and drops by whole points", async () => {
+    const game = await setup("big_plains", {
+      winThresholdTenths: 755,
+      overtime: { enabled: true, startMinutes: 1 },
+    });
+    expect(game.config().percentageTilesOwnedToWinTenths(89)).toBe(755);
+    expect(game.config().percentageTilesOwnedToWinTenths(90)).toBe(745);
+    expect(game.config().percentageTilesOwnedToWin(90)).toBe(74.5);
+    expect(game.config().percentageTilesOwnedToWinTenths(5000)).toBe(0);
+  });
+
+  test("an absent value or a non-Solo game still uses 80%", async () => {
+    const defaultGame = await setup("big_plains");
+    const privateGame = await setup("big_plains", {
+      gameType: GameType.Private,
+      winThresholdTenths: 100,
+    });
+    const tutorial = await setup("big_plains", {
+      tutorial: true,
+      winThresholdTenths: 100,
+    });
+    expect(defaultGame.config().percentageTilesOwnedToWinTenths(0)).toBe(800);
+    expect(privateGame.config().percentageTilesOwnedToWinTenths(0)).toBe(800);
+    expect(tutorial.config().percentageTilesOwnedToWinTenths(0)).toBe(800);
   });
 });
 

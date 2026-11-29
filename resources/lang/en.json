@@ -855,6 +855,7 @@
     "teams": "Teams"
   },
   "game_settings": {
+    "advanced_settings": "Advanced settings",
     "bots": "Tribes: ",
     "compact_map": "Compact Map",
     "custom_alliances": "Alliance Duration",
@@ -873,7 +874,8 @@
     "start": "Start Game",
     "starting": "Starting…",
     "starting_gold": "Starting Gold (Millions)",
-    "water_nukes": "Water nukes"
+    "water_nukes": "Water nukes",
+    "win_threshold": "Win threshold (%)"
   },
   "game_starting_modal": {
     "code_license": "Code licensed under AGPL-3.0 (no warranty)",
@@ -1865,6 +1867,14 @@
     "medals_earned": "Medals",
     "medals_of_maps": "out of {total} maps",
     "options_changed_no_achievements": "Custom settings – achievements disabled",
+    "preset_delete": "Delete",
+    "preset_delete_named": "Delete {name}",
+    "preset_load": "Load",
+    "preset_load_named": "Load {name}",
+    "preset_name": "Preset name",
+    "preset_save": "Save Current",
+    "preset_storage_error": "Could not update presets. Check browser storage and keep at most 20 presets.",
+    "presets": "Presets",
     "sign_in_for_achievements": "Sign in for achievements",
     "toggle_achievements": "Toggle achievements"
   },

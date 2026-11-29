@@ -241,6 +241,8 @@ export interface GameConfigSettingsData {
 export class GameConfigSettings extends LitElement {
   @property({ attribute: false }) settings?: GameConfigSettingsData;
   @property({ attribute: false }) sectionGapClass = "space-y-6";
+  @property({ type: Boolean }) collapseAdvanced = false;
+  @state() private advancedExpanded = false;
   @state() private mapSearchQuery = "";
 
   createRenderRoot() {
@@ -428,6 +430,97 @@ export class GameConfigSettings extends LitElement {
     </div>`;
   }
 
+  private renderAdvancedSettings(
+    settings: GameConfigSettingsData,
+  ): TemplateResult {
+    return html`
+      ${renderSection(
+        OPTIONS_ICON,
+        "text-orange-400",
+        "bg-orange-500/20",
+        settings.options.titleKey,
+        html`
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div
+              class="col-span-2 rounded-xl p-4 flex flex-col justify-center border transition-all duration-200 ${settings
+                .options.bots.value > 0
+                ? ACTIVE_CARD
+                : INACTIVE_CARD}"
+            >
+              <fluent-slider
+                min="0"
+                max="400"
+                step="1"
+                .value=${settings.options.bots.value}
+                labelKey=${settings.options.bots.labelKey}
+                disabledKey=${settings.options.bots.disabledKey}
+                @value-changed=${this.handleBotsChanged}
+              ></fluent-slider>
+            </div>
+
+            ${settings.options.nations && !settings.options.nations.hidden
+              ? html`<div
+                  class="col-span-2 rounded-xl p-4 flex flex-col justify-center border transition-all duration-200 ${settings
+                    .options.nations.value > 0
+                    ? ACTIVE_CARD
+                    : INACTIVE_CARD}"
+                >
+                  <fluent-slider
+                    min="0"
+                    max="400"
+                    step="1"
+                    .value=${settings.options.nations.value}
+                    .defaultValue=${settings.options.nations.defaultValue}
+                    defaultLabelKey="common.map_default"
+                    labelKey=${settings.options.nations.labelKey}
+                    disabledKey=${settings.options.nations.disabledKey}
+                    @value-changed=${this.handleNationsChanged}
+                  ></fluent-slider>
+                </div>`
+              : nothing}
+            ${settings.options.toggles.map((toggle) =>
+              this.renderOptionToggle(toggle),
+            )}
+            ${settings.options.inputCards}
+          </div>
+        `,
+      )}
+      ${settings.hostCheats?.visible
+        ? renderSection(
+            HOST_CHEATS_ICON,
+            "text-yellow-400",
+            "bg-yellow-500/20",
+            settings.hostCheats.titleKey,
+            html`
+              <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                ${settings.hostCheats.toggles.map((toggle) =>
+                  renderTextCardButton(
+                    translateText(toggle.labelKey),
+                    toggle.checked,
+                    () => this.handleHostCheatToggle(toggle),
+                    "p-4 text-center",
+                  ),
+                )}
+                ${settings.hostCheats.inputCards}
+              </div>
+            `,
+          )
+        : nothing}
+      ${renderSection(
+        ENABLES_ICON,
+        "text-teal-400",
+        "bg-teal-500/20",
+        settings.unitTypes.titleKey,
+        html`
+          <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
+            ${this.renderUnitTypeOptions(settings.unitTypes.disabledUnits)}
+          </div>
+        `,
+        "space-y-6 pb-6",
+      )}
+    `;
+  }
+
   render() {
     if (!this.settings) return nothing;
     const settings = this.settings;
@@ -558,90 +651,28 @@ export class GameConfigSettings extends LitElement {
                 </div>
               </section>
             `}
-        ${renderSection(
-          OPTIONS_ICON,
-          "text-orange-400",
-          "bg-orange-500/20",
-          settings.options.titleKey,
-          html`
-            <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
-              <div
-                class="col-span-2 rounded-xl p-4 flex flex-col justify-center border transition-all duration-200 ${settings
-                  .options.bots.value > 0
-                  ? ACTIVE_CARD
-                  : INACTIVE_CARD}"
+        ${this.collapseAdvanced
+          ? html`
+              <button
+                type="button"
+                data-advanced-settings-toggle
+                aria-expanded=${this.advancedExpanded}
+                aria-controls="solo-advanced-settings"
+                class="w-full rounded-xl border border-white/15 bg-white/5 px-4 py-3 text-left font-semibold text-white hover:bg-white/10"
+                @click=${() => (this.advancedExpanded = !this.advancedExpanded)}
               >
-                <fluent-slider
-                  min="0"
-                  max="400"
-                  step="1"
-                  .value=${settings.options.bots.value}
-                  labelKey=${settings.options.bots.labelKey}
-                  disabledKey=${settings.options.bots.disabledKey}
-                  @value-changed=${this.handleBotsChanged}
-                ></fluent-slider>
-              </div>
-
-              ${settings.options.nations && !settings.options.nations.hidden
-                ? html`<div
-                    class="col-span-2 rounded-xl p-4 flex flex-col justify-center border transition-all duration-200 ${settings
-                      .options.nations.value > 0
-                      ? ACTIVE_CARD
-                      : INACTIVE_CARD}"
-                  >
-                    <fluent-slider
-                      min="0"
-                      max="400"
-                      step="1"
-                      .value=${settings.options.nations.value}
-                      .defaultValue=${settings.options.nations.defaultValue}
-                      defaultLabelKey="common.map_default"
-                      labelKey=${settings.options.nations.labelKey}
-                      disabledKey=${settings.options.nations.disabledKey}
-                      @value-changed=${this.handleNationsChanged}
-                    ></fluent-slider>
-                  </div>`
-                : nothing}
-              ${settings.options.toggles.map((toggle) =>
-                this.renderOptionToggle(toggle),
-              )}
-              ${settings.options.inputCards}
-            </div>
-          `,
-        )}
-        ${settings.hostCheats?.visible
-          ? renderSection(
-              HOST_CHEATS_ICON,
-              "text-yellow-400",
-              "bg-yellow-500/20",
-              settings.hostCheats.titleKey,
-              html`
-                <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                  ${settings.hostCheats.toggles.map((toggle) =>
-                    renderTextCardButton(
-                      translateText(toggle.labelKey),
-                      toggle.checked,
-                      () => this.handleHostCheatToggle(toggle),
-                      "p-4 text-center",
-                    ),
-                  )}
-                  ${settings.hostCheats.inputCards}
-                </div>
-              `,
-            )
+                ${translateText("game_settings.advanced_settings")}
+              </button>
+            `
           : nothing}
-        ${renderSection(
-          ENABLES_ICON,
-          "text-teal-400",
-          "bg-teal-500/20",
-          settings.unitTypes.titleKey,
-          html`
-            <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
-              ${this.renderUnitTypeOptions(settings.unitTypes.disabledUnits)}
-            </div>
-          `,
-          "space-y-6 pb-6",
-        )}
+        ${!this.collapseAdvanced || this.advancedExpanded
+          ? html`<div
+              id=${this.collapseAdvanced ? "solo-advanced-settings" : nothing}
+              class=${this.sectionGapClass}
+            >
+              ${this.renderAdvancedSettings(settings)}
+            </div>`
+          : nothing}
       </div>
     `;
   }

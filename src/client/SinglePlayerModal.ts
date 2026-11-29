@@ -1,4 +1,4 @@
-import { html, TemplateResult } from "lit";
+import { html, nothing, TemplateResult } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import { translateText } from "../client/Utils";
 import { UserMeResponse } from "../core/ApiSchemas";
@@ -13,7 +13,12 @@ import {
   UnitType,
 } from "../core/game/Game";
 import { UserSettings } from "../core/game/UserSettings";
-import { PlayerCosmetics, TeamCountConfig } from "../core/Schemas";
+import {
+  GameConfig,
+  PlayerCosmetics,
+  SoloWinThresholdTenthsSchema,
+  TeamCountConfig,
+} from "../core/Schemas";
 import { generateID } from "../core/Util";
 import { responseHasLinkedIdentity } from "./AccountIdentity";
 import "./components/baseComponents/Button";
@@ -29,10 +34,19 @@ import { getLocalPlayerName } from "./LocalFork";
 import { JoinLobbyEvent } from "./Main";
 import { ResolvedPlayerName } from "./PlayerName";
 import {
+  deleteSoloPreset,
+  readSoloPresets,
+  saveSoloPreset,
+  SOLO_PRESET_NAME_LENGTH,
+  SoloOptions,
+  SoloPreset,
+} from "./SoloPresets";
+import {
   getBotsForCompactMap,
   getNationsForCompactMap,
   getRandomMapType,
   getUpdatedDisabledUnits,
+  nationsConfigToSlider,
   parseBoundedFloatFromInput,
   parseBoundedIntegerFromInput,
   preventDisallowedKeys,
@@ -47,6 +61,8 @@ type StartPreparation = {
   resolvedName: ResolvedPlayerName;
   cosmetics: PlayerCosmetics;
 };
+
+const DEFAULT_WIN_THRESHOLD_TENTHS = 800;
 
 const DEFAULT_OPTIONS = {
   selectedMap: GameMapType.World,
@@ -165,6 +181,14 @@ export class SinglePlayerModal extends BaseModal {
   @state() private overtime: boolean = DEFAULT_OPTIONS.overtime;
   @state() private overtimeStartMinutes: number | undefined =
     DEFAULT_OPTIONS.overtimeStartMinutes;
+  @state() private winThresholdTenths?: number;
+  @state() private presetsOpen = false;
+  @state() private presets: SoloPreset[] = [];
+  @state() private presetName = "";
+  @state() private presetError = false;
+  private nationRequest = 0;
+  private nationsEdited = false;
+
   // Drives the Start Game button's busy state. Without it the click produces
   // nothing visible until every await in startGame() settles, which reads as
   // a hang rather than as loading whenever the network is slow or absent.
@@ -272,7 +296,176 @@ export class SinglePlayerModal extends BaseModal {
       title: "Play Solo",
       onBack: () => this.close(),
       ariaLabel: translateText("common.back"),
+      rightContent: html`
+        <button
+          type="button"
+          id="solo-presets-toggle"
+          class="rounded-lg border border-white/15 px-4 py-2 text-sm font-semibold text-white hover:bg-white/10"
+          aria-expanded=${this.presetsOpen}
+          aria-controls="solo-presets-panel"
+          @click=${this.togglePresets}
+        >
+          ${translateText("single_modal.presets")}
+        </button>
+        ${this.presetsOpen ? this.renderPresets() : nothing}
+      `,
     });
+  }
+
+  private togglePresets = () => {
+    this.presetsOpen = !this.presetsOpen;
+    if (this.presetsOpen) {
+      this.presets = readSoloPresets();
+      this.presetError = false;
+    }
+  };
+
+  private closePresets() {
+    this.presetsOpen = false;
+    this.querySelector<HTMLButtonElement>("#solo-presets-toggle")?.focus();
+  }
+
+  private renderPresets(): TemplateResult {
+    return html`
+      <section
+        id="solo-presets-panel"
+        data-solo-preset-panel
+        class="basis-full space-y-3 rounded-xl border border-white/15 bg-black/30 p-3 text-white"
+        @keydown=${(event: KeyboardEvent) => {
+          if (event.key !== "Escape") return;
+          event.stopPropagation();
+          this.closePresets();
+        }}
+      >
+        ${this.presets.length > 0
+          ? html`<ul class="max-h-28 space-y-1 overflow-y-auto">
+              ${this.presets.map(
+                (preset) => html`
+                  <li class="flex items-center gap-2">
+                    <span
+                      class="min-w-0 flex-1 truncate text-sm"
+                      title=${preset.name}
+                      >${preset.name}</span
+                    >
+                    <button
+                      type="button"
+                      class="rounded px-2 py-1 text-sm text-sky-200 hover:bg-white/10"
+                      aria-label=${translateText(
+                        "single_modal.preset_load_named",
+                        { name: preset.name },
+                      )}
+                      @click=${() => this.loadPreset(preset)}
+                    >
+                      ${translateText("single_modal.preset_load")}
+                    </button>
+                    <button
+                      type="button"
+                      class="rounded px-2 py-1 text-sm text-white/65 hover:bg-white/10"
+                      aria-label=${translateText(
+                        "single_modal.preset_delete_named",
+                        { name: preset.name },
+                      )}
+                      @click=${() => this.removePreset(preset.name)}
+                    >
+                      ${translateText("single_modal.preset_delete")}
+                    </button>
+                  </li>
+                `,
+              )}
+            </ul>`
+          : nothing}
+        <form class="flex flex-wrap gap-2" @submit=${this.savePreset}>
+          <input
+            id="solo-preset-name"
+            type="text"
+            class="min-w-32 flex-1 rounded-lg border border-white/15 bg-black/25 px-3 py-2 text-sm"
+            maxlength=${SOLO_PRESET_NAME_LENGTH}
+            aria-label=${translateText("single_modal.preset_name")}
+            placeholder=${translateText("single_modal.preset_name")}
+            .value=${this.presetName}
+            @input=${(event: Event) => {
+              this.presetName = (event.currentTarget as HTMLInputElement).value;
+              this.presetError = false;
+            }}
+          />
+          <button
+            class="rounded-lg bg-sky-500/25 px-3 py-2 text-sm font-semibold hover:bg-sky-500/40 disabled:opacity-50"
+            type="submit"
+            ?disabled=${!this.presetName.trim()}
+          >
+            ${translateText("single_modal.preset_save")}
+          </button>
+        </form>
+        ${this.presetError
+          ? html`<p role="alert" class="text-sm text-red-200">
+              ${translateText("single_modal.preset_storage_error")}
+            </p>`
+          : nothing}
+      </section>
+    `;
+  }
+
+  private getPresetOptions(): SoloOptions {
+    const useDefaultNations =
+      this.nations === this.defaultNations() &&
+      !(this.nationsEdited && this.nations === 0);
+    return {
+      selectedMap: this.selectedMap,
+      selectedDifficulty: this.selectedDifficulty,
+      nations: useDefaultNations
+        ? "default"
+        : sliderToNationsConfig(this.nations, this.defaultNationCount),
+      bots: this.bots,
+      infiniteGold: this.infiniteGold,
+      infiniteTroops: this.infiniteTroops,
+      compactMap: this.compactMap,
+      maxTimer: this.maxTimer,
+      maxTimerValue: this.maxTimerValue,
+      instantBuild: this.instantBuild,
+      randomSpawn: this.randomSpawn,
+      useRandomMap: this.useRandomMap,
+      gameMode: this.gameMode,
+      teamCount: this.teamCount,
+      goldMultiplier: this.goldMultiplier,
+      goldMultiplierValue: this.goldMultiplierValue,
+      startingGold: this.startingGold,
+      startingGoldValue: this.startingGoldValue,
+      disabledUnits: this.disabledUnits,
+      customAlliances: this.customAlliances,
+      customAllianceMinutes: this.customAllianceMinutes,
+      waterNukes: this.waterNukes,
+      doomsdayClock: this.doomsdayClock,
+      doomsdayClockSpeed: this.doomsdayClockSpeed,
+      overtime: this.overtime,
+      overtimeStartMinutes: this.overtimeStartMinutes,
+      winThresholdTenths: this.winThresholdTenths,
+    };
+  }
+
+  private savePreset = (event: SubmitEvent) => {
+    event.preventDefault();
+    const presets = saveSoloPreset(this.presetName, this.getPresetOptions());
+    this.presetError = presets === null;
+    if (presets === null) return;
+    this.presets = presets;
+    this.presetName = "";
+  };
+
+  private removePreset(name: string) {
+    const presets = deleteSoloPreset(name);
+    this.presetError = presets === null;
+    if (presets !== null) this.presets = presets;
+  }
+
+  private loadPreset(preset: SoloPreset) {
+    const { nations, ...options } = preset.options;
+    Object.assign(this, options);
+    this.selectedMap = options.useRandomMap
+      ? getRandomMapType()
+      : options.selectedMap;
+    this.disabledUnits = [...options.disabledUnits];
+    this.closePresets();
+    void this.loadNationCount(nations);
   }
 
   // Compact summary that expands under the header while achievements are on:
@@ -388,6 +581,22 @@ export class SinglePlayerModal extends BaseModal {
         .onKeyDown=${this.handleCustomAllianceMinutesKeyDown}
       ></toggle-input-card>`,
       html`<toggle-input-card
+        .labelKey=${"game_settings.win_threshold"}
+        .checked=${this.winThresholdTenths !== undefined}
+        .inputId=${"solo-win-threshold"}
+        .inputMin=${10}
+        .inputMax=${99.9}
+        .inputStep=${0.1}
+        .inputValue=${this.winThresholdTenths === undefined
+          ? undefined
+          : this.winThresholdTenths / 10}
+        .inputAriaLabel=${translateText("game_settings.win_threshold")}
+        .defaultInputValue=${DEFAULT_WIN_THRESHOLD_TENTHS / 10}
+        .onToggle=${this.handleWinThresholdToggle}
+        .onChange=${this.handleWinThresholdChange}
+        .onKeyDown=${this.handleWinThresholdKeyDown}
+      ></toggle-input-card>`,
+      html`<toggle-input-card
         .labelKey=${"game_settings.overtime"}
         .checked=${this.overtime}
         .inputMin=${1}
@@ -412,6 +621,7 @@ export class SinglePlayerModal extends BaseModal {
           <game-config-settings
             class="block"
             .sectionGapClass=${"space-y-6"}
+            .collapseAdvanced=${true}
             .settings=${{
               map: {
                 selected: this.selectedMap,
@@ -543,6 +753,7 @@ export class SinglePlayerModal extends BaseModal {
       (this.doomsdayClock &&
         this.doomsdayClockSpeed !== DEFAULT_OPTIONS.doomsdayClockSpeed) ||
       this.overtime !== DEFAULT_OPTIONS.overtime ||
+      this.winThresholdTenths !== undefined ||
       this.disabledUnits.length > 0
     );
   }
@@ -616,6 +827,12 @@ export class SinglePlayerModal extends BaseModal {
     // left the previous attempt in flight.
     this.starting = false;
     this.tutorialMode = false;
+    this.winThresholdTenths = undefined;
+    this.presetsOpen = false;
+    this.presetName = "";
+    this.presetError = false;
+    this.nationRequest++;
+    this.nationsEdited = false;
     this.selectedMap = DEFAULT_OPTIONS.selectedMap;
     this.selectedDifficulty = DEFAULT_OPTIONS.selectedDifficulty;
     this.gameMode = DEFAULT_OPTIONS.gameMode;
@@ -764,6 +981,30 @@ export class SinglePlayerModal extends BaseModal {
       return;
     }
     this.nations = value;
+    this.nationsEdited = true;
+  };
+
+  private handleWinThresholdToggle = (checked: boolean) => {
+    this.winThresholdTenths = checked
+      ? DEFAULT_WIN_THRESHOLD_TENTHS
+      : undefined;
+  };
+
+  private handleWinThresholdChange = (event: Event) => {
+    const input = event.currentTarget as HTMLInputElement;
+    const tenths = Math.round(input.valueAsNumber * 10);
+    const parsed = SoloWinThresholdTenthsSchema.safeParse(tenths);
+    if (parsed.success && input.validity.valid) {
+      this.winThresholdTenths = parsed.data;
+    } else {
+      input.value = String(
+        (this.winThresholdTenths ?? DEFAULT_WIN_THRESHOLD_TENTHS) / 10,
+      );
+    }
+  };
+
+  private handleWinThresholdKeyDown = (event: KeyboardEvent) => {
+    preventDisallowedKeys(event, ["-", "+", "e", "E"]);
   };
 
   private handleMaxTimerToggle = (
@@ -991,6 +1232,9 @@ export class SinglePlayerModal extends BaseModal {
                 playerTeams: this.teamCount,
                 difficulty: this.selectedDifficulty,
                 maxTimerValue: finalMaxTimerValue,
+                ...(!this.tutorialMode && this.winThresholdTenths !== undefined
+                  ? { winThresholdTenths: this.winThresholdTenths }
+                  : {}),
                 bots: this.bots,
                 infiniteGold: this.infiniteGold,
                 donateGold: this.gameMode === GameMode.Team,
@@ -1063,21 +1307,32 @@ export class SinglePlayerModal extends BaseModal {
     }
   }
 
-  private async loadNationCount() {
+  private defaultNations(): number {
+    return this.compactMap
+      ? Math.floor(this.defaultNationCount * 0.25)
+      : this.defaultNationCount;
+  }
+
+  private async loadNationCount(nations: GameConfig["nations"] = "default") {
+    const request = ++this.nationRequest;
     const currentMap = this.selectedMap;
+    // Seed the visible choice immediately from the bundled map registry so a
+    // player can start or save while the matching map manifest is loading.
+    this.defaultNationCount =
+      maps.find((map) => map.type === currentMap)?.defaultNationCount ?? 0;
+    this.nations = nationsConfigToSlider(nations, this.defaultNations());
+    this.nationsEdited = nations !== "default";
     try {
       const mapData = this.mapLoader.getMapData(currentMap);
       const manifest = await mapData.manifest();
-      // Only update if the map hasn't changed
-      if (this.selectedMap === currentMap) {
-        this.defaultNationCount = manifest.nations.length;
-        this.nations = this.compactMap
-          ? Math.max(0, Math.floor(manifest.nations.length * 0.25))
-          : manifest.nations.length;
-      }
+      if (request !== this.nationRequest || this.selectedMap !== currentMap)
+        return;
+      this.defaultNationCount = manifest.nations.length;
+      if (!this.nationsEdited) this.nations = this.defaultNations();
     } catch (error) {
-      console.warn("Failed to load nation count", error);
-      // Leave existing values unchanged so the UI stays consistent
+      if (request === this.nationRequest) {
+        console.warn("Failed to load nation count", error);
+      }
     }
   }
 }

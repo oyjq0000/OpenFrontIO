@@ -821,16 +821,21 @@ export class Config {
     return 30;
   }
 
-  percentageTilesOwnedToWin(elapsedGameSeconds: number): number {
-    const base = PERCENT_TILES_OWNED_TO_WIN;
+  percentageTilesOwnedToWinTenths(elapsedGameSeconds: number): number {
+    const customThreshold =
+      this._gameConfig.gameType === GameType.Singleplayer &&
+      !this._gameConfig.tutorial
+        ? this._gameConfig.winThresholdTenths
+        : undefined;
+    const base = customThreshold ?? PERCENT_TILES_OWNED_TO_WIN * 10;
     const sd = this.overtimeConfig();
     if (!sd.enabled) {
       return base;
     }
     // Whole seconds only: elapsedGameSeconds is ticks/10 and can carry a
     // fractional part. The bar moves in WHOLE percentage points (one step
-    // every 60/dropPercentPerMinute seconds), so the HUD shows exactly the
-    // integer the sim checks — and integer math is trivially deterministic.
+    // every 60/dropPercentPerMinute seconds). The bar keeps any fraction
+    // from the initial threshold until Overtime brings it to zero.
     const secondsPastStart =
       Math.floor(elapsedGameSeconds) - sd.startMinutes * 60;
     if (secondsPastStart <= 0) {
@@ -838,9 +843,14 @@ export class Config {
     }
     return Math.max(
       0,
-      base - Math.floor((secondsPastStart * sd.dropPercentPerMinute) / 60),
+      base - Math.floor((secondsPastStart * sd.dropPercentPerMinute) / 60) * 10,
     );
   }
+
+  percentageTilesOwnedToWin(elapsedGameSeconds: number): number {
+    return this.percentageTilesOwnedToWinTenths(elapsedGameSeconds) / 10;
+  }
+
   armyLimitWarningThreshold(): number {
     return 0.8;
   }
