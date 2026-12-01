@@ -80,3 +80,9 @@ introduces no new assets, npm dependencies, or network destinations.
 - #6295, `394e150dbdf6ff8c1f4899358de2bf4bada85922`: allow path search to find routes through doubled-back rivers. Regenerated the one affected Giant World trade scenario after measuring the new routes.
 
 The release adds code, tests and English labels. Source maps, images, audio, fonts, models and npm dependencies retain their existing provenance.
+
+## 2026-12-01 island target search
+
+OpenFront PR #6594, source commit `f12731759cdc7ad812bd0b0be153707359d3185b`, limits island reachability checks to the 20 nearest eligible players and uses stable counting sort by column for border tile lists of 1,024 or more. The island search change lives in the fork's `AiAttackBehavior`.
+
+A blockaded nation can now skip a reachable opponent ranked below the first 20. The port uses OpenFront code and tests under the existing AGPLv3 and Section 7 terms. The release's Source link identifies the exact modified fork revision. [Original change and regression cases](https://github.com/openfrontio/OpenFrontIO/commit/f12731759cdc7ad812bd0b0be153707359d3185b)

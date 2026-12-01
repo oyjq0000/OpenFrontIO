@@ -241,16 +241,33 @@ export function nearestTileDistCapped(
   return Infinity;
 }
 
+// At this size, counting sort beats comparison sort.
+const COUNTING_SORT_MIN = 1024;
+
+/** Tiles in column order, with ties in input order. */
+export function sortByColumn(tiles: Iterable<TileRef>, w: number): TileRef[] {
+  const arr = Array.from(tiles);
+  if (arr.length < COUNTING_SORT_MIN) {
+    return arr.sort((a, b) => (a % w) - (b % w));
+  }
+  const next = new Int32Array(w + 1);
+  for (const t of arr) next[(t % w) + 1]++;
+  for (let col = 0; col < w; col++) next[col + 1] += next[col];
+  const out = new Array<TileRef>(arr.length);
+  for (const t of arr) out[next[t % w]++] = t;
+  return out;
+}
+
 export function closestTwoTiles(
   gm: GameMap,
   x: Iterable<TileRef>,
   y: Iterable<TileRef>,
 ): { x: TileRef; y: TileRef } | null {
-  // Coordinates inlined (ref = y * width + x): the sort comparator and the
-  // sweep below run over every border tile of both players.
+  // Coordinates inlined (ref = y * width + x): the sort and the sweep below
+  // run over every border tile of both players.
   const w = gm.width();
-  const xSorted = Array.from(x).sort((a, b) => (a % w) - (b % w));
-  const ySorted = Array.from(y).sort((a, b) => (a % w) - (b % w));
+  const xSorted = sortByColumn(x, w);
+  const ySorted = sortByColumn(y, w);
 
   if (xSorted.length === 0 || ySorted.length === 0) {
     return null;
