@@ -45,6 +45,9 @@ import { closestTwoTiles } from "../Util";
 // Reusable neighbor buffer for hot loops; the simulation is single-threaded.
 const NEIGHBOR_SCRATCH: TileRef[] = [0, 0, 0, 0];
 
+// Cap boat planning when a blockade makes every nearby target unreachable.
+const MAX_ISLAND_TARGETS = 20;
+
 // A planned boat attack: where it lands, how many tiles it sails, what would sink it
 interface BoatRoute {
   landing: TileRef;
@@ -942,10 +945,10 @@ export class AiAttackBehavior {
       })
       .sort((a, b) => a.distance - b.distance); // Sort by distance (ascending)
 
-    // Try players in order of distance until we find reachable candidates.
+    // Try the nearest players in order of distance until we find reachable candidates.
     // Beachhead boats sail any distance, even past a warship: nothing nearer is left to attack.
     const reachablePlayers: Player[] = [];
-    for (const entry of sortedPlayers) {
+    for (const entry of sortedPlayers.slice(0, MAX_ISLAND_TARGETS)) {
       const reachable = this.landsBeachheads()
         ? this.bordersByLand(entry.player) ||
           this.boatRoute(entry.player) !== null
