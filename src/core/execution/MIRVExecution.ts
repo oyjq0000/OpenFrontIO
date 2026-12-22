@@ -287,6 +287,15 @@ export class MirvExecution implements Execution {
     return this.player;
   }
 
+  public pendingBomb(): {
+    owner: Player;
+    tile: TileRef;
+    type: UnitType.MIRV;
+  } | null {
+    if (!this.active || this.nuke !== null) return null;
+    return { owner: this.player, tile: this.dst, type: UnitType.MIRV };
+  }
+
   isActive(): boolean {
     return this.active;
   }

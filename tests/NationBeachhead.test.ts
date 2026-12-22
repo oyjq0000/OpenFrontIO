@@ -1,16 +1,16 @@
-import { AttackExecution } from "../src/core/execution/AttackExecution";
-import { NationAllianceBehavior } from "../src/core/execution/nation/NationAllianceBehavior";
-import { NationEmojiBehavior } from "../src/core/execution/nation/NationEmojiBehavior";
-import { NationWarshipBehavior } from "../src/core/execution/nation/NationWarshipBehavior";
-import { TransportShipExecution } from "../src/core/execution/TransportShipExecution";
-import { AiAttackBehavior } from "../src/core/execution/utils/AiAttackBehavior";
+import { AttackExecution } from "src/core/execution/AttackExecution";
+import { NationAllianceBehavior } from "src/core/execution/nation/NationAllianceBehavior";
+import { NationAttackBehavior } from "src/core/execution/nation/NationAttackBehavior";
+import { NationEmojiBehavior } from "src/core/execution/nation/NationEmojiBehavior";
+import { NationWarshipBehavior } from "src/core/execution/nation/NationWarshipBehavior";
+import { TransportShipExecution } from "src/core/execution/TransportShipExecution";
 import {
   Difficulty,
   PlayerInfo,
   PlayerType,
   UnitType,
-} from "../src/core/game/Game";
-import { PseudoRandom } from "../src/core/PseudoRandom";
+} from "src/core/game/Game";
+import { PseudoRandom } from "src/core/PseudoRandom";
 import { createGame, L, W } from "./core/pathfinding/_fixtures";
 import { setup } from "./util/Setup";
 
@@ -36,7 +36,7 @@ describe("Nation beachhead boats", () => {
     island.setTroops(10_000);
     const random = new PseudoRandom(42);
     const emoji = new NationEmojiBehavior(random, game, nation);
-    const behavior = new AiAttackBehavior(
+    const behavior = new NationAttackBehavior(
       random,
       game,
       nation,
@@ -171,8 +171,8 @@ describe("Nation beachhead boats", () => {
 // Our land at x <= 4, a 4-tile strait, unowned land at x >= 9
 describe("Nation beachheads on unowned land", () => {
   it.each([
-    [Difficulty.Hard, 1_000],
-    [Difficulty.Medium, 20_000],
+    [Difficulty.Hard, 800],
+    [Difficulty.Medium, 16_000],
   ])("%s boats %i troops across the strait", (difficulty, troops) => {
     const width = 16;
     const height = 8;
@@ -188,10 +188,11 @@ describe("Nation beachheads on unowned land", () => {
     game.map().forEachTile((tile) => {
       if (game.map().isLand(tile) && game.x(tile) <= 4) nation.conquer(tile);
     });
-    nation.setTroops(100_000);
+    nation.setTroops(80_000);
+    expect(game.config().maxTroops(nation)).toBeGreaterThan(80_000);
     const random = new PseudoRandom(42);
     const emoji = new NationEmojiBehavior(random, game, nation);
-    const behavior = new AiAttackBehavior(
+    const behavior = new NationAttackBehavior(
       random,
       game,
       nation,

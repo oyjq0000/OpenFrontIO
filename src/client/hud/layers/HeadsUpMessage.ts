@@ -1,7 +1,8 @@
+import { GameMode, GameType, RankedType } from "src/core/game/Game";
+import { GameUpdateType } from "src/core/game/GameUpdates";
+
 import { LitElement, html } from "lit";
 import { customElement, state } from "lit/decorators.js";
-import { GameMode, GameType, RankedType } from "../../../core/game/Game";
-import { GameUpdateType } from "../../../core/game/GameUpdates";
 import { Controller } from "../../Controller";
 import { translateText } from "../../Utils";
 import { GameView } from "../../view";
@@ -26,13 +27,8 @@ export class HeadsUpMessage extends LitElement implements Controller {
   private isImmunityActive = false;
 
   @state()
-  private isCatchingUp = false;
-  private catchingUpTicks = 0;
-
-  @state()
   private isOvertimeNotice = false;
 
-  private static readonly CATCHING_UP_SHOW_THRESHOLD = 10;
   // How long the overtime announcement banner stays up after the start minute.
   private static readonly OVERTIME_NOTICE_SECONDS = 5;
 
@@ -41,6 +37,12 @@ export class HeadsUpMessage extends LitElement implements Controller {
   @state()
   private toastColor: "green" | "red" = "green";
   private toastTimeout: number | null = null;
+  private toastPointerId: number | null = null;
+  private toastDragStart = { x: 0, y: 0 };
+  @state()
+  private toastDragOffset = { x: 0, y: 0 };
+
+  private static readonly TOAST_DISMISS_DISTANCE = 80;
 
   createRenderRoot() {
     return this;
@@ -60,10 +62,20 @@ export class HeadsUpMessage extends LitElement implements Controller {
       "show-message",
       this.handleShowMessage as EventListener,
     );
-    if (this.toastTimeout) {
+    if (this.toastTimeout !== null) {
       clearTimeout(this.toastTimeout);
     }
   }
+
+  private dismissToast = () => {
+    if (this.toastTimeout !== null) {
+      clearTimeout(this.toastTimeout);
+      this.toastTimeout = null;
+    }
+    this.toastPointerId = null;
+    this.toastDragOffset = { x: 0, y: 0 };
+    this.toastMessage = null;
+  };
 
   private handleShowMessage = (event: CustomEvent) => {
     const { message, duration, color } = event.detail ?? {};
@@ -73,18 +85,52 @@ export class HeadsUpMessage extends LitElement implements Controller {
     ) {
       this.toastMessage = message;
       this.toastColor = color === "red" ? "red" : "green";
+      this.toastPointerId = null;
+      this.toastDragOffset = { x: 0, y: 0 };
       this.requestUpdate();
-      if (this.toastTimeout) {
+      if (this.toastTimeout !== null) {
         clearTimeout(this.toastTimeout);
       }
       this.toastTimeout = window.setTimeout(
-        () => {
-          this.toastMessage = null;
-          this.requestUpdate();
-        },
+        this.dismissToast,
         typeof duration === "number" ? (duration ?? 2000) : 2000,
       );
     }
+  };
+
+  private onToastPointerDown = (event: PointerEvent) => {
+    if (event.button !== 0 || this.toastPointerId !== null) return;
+    this.toastPointerId = event.pointerId;
+    this.toastDragStart = { x: event.clientX, y: event.clientY };
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  };
+
+  private onToastPointerMove = (event: PointerEvent) => {
+    if (event.pointerId !== this.toastPointerId) return;
+    this.toastDragOffset = {
+      x: event.clientX - this.toastDragStart.x,
+      y: event.clientY - this.toastDragStart.y,
+    };
+  };
+
+  private onToastPointerUp = (event: PointerEvent) => {
+    if (event.pointerId !== this.toastPointerId) return;
+    const distance = Math.hypot(
+      event.clientX - this.toastDragStart.x,
+      event.clientY - this.toastDragStart.y,
+    );
+    if (distance >= HeadsUpMessage.TOAST_DISMISS_DISTANCE) {
+      this.dismissToast();
+      return;
+    }
+    this.toastPointerId = null;
+    this.toastDragOffset = { x: 0, y: 0 };
+  };
+
+  private onToastPointerCancel = (event: PointerEvent) => {
+    if (event.pointerId !== this.toastPointerId) return;
+    this.toastPointerId = null;
+    this.toastDragOffset = { x: 0, y: 0 };
   };
 
   init() {
@@ -109,18 +155,6 @@ export class HeadsUpMessage extends LitElement implements Controller {
       this.game.isSpawnImmunityActive() &&
       ticksSinceSpawnEnd < showImmunityHudDuration;
 
-    const currentlyCatchingUp =
-      !this.game.config().isReplay() && this.game.isCatchingUp();
-
-    if (currentlyCatchingUp) {
-      this.catchingUpTicks++;
-    } else {
-      this.catchingUpTicks = 0;
-    }
-
-    this.isCatchingUp =
-      this.catchingUpTicks >= HeadsUpMessage.CATCHING_UP_SHOW_THRESHOLD;
-
     // Announce overtime in this banner (not the toast, which is a brief
     // notification slot). Window-based rather than a fired-once flag, so a
     // late joiner or replay seek doesn't get a stale announcement long after
@@ -134,19 +168,17 @@ export class HeadsUpMessage extends LitElement implements Controller {
       elapsed >= overtimeStart &&
       elapsed < overtimeStart + HeadsUpMessage.OVERTIME_NOTICE_SECONDS;
 
+    // The onboarding tutorial's own card says where to spawn.
     this.isVisible =
-      this.game.inSpawnPhase() ||
+      (this.game.inSpawnPhase() &&
+        this.game.config().gameConfig().tutorial !== true) ||
       this.isPaused ||
       this.isImmunityActive ||
-      this.isCatchingUp ||
       this.isOvertimeNotice;
     this.requestUpdate();
   }
 
   private getMessage(): string {
-    if (this.isCatchingUp) {
-      return translateText("heads_up_message.catching_up");
-    }
     if (this.isPaused) {
       if (this.game.config().gameConfig().gameType === GameType.Singleplayer) {
         return translateText("heads_up_message.singleplayer_game_paused");
@@ -187,24 +219,44 @@ export class HeadsUpMessage extends LitElement implements Controller {
         ${this.toastMessage
           ? html`
               <div
-                class="fixed top-6 left-1/2 -translate-x-1/2 z-[1002] px-6 py-4 rounded-xl transition-all duration-300 animate-fade-in-out"
-                style="max-width: 90vw; min-width: 200px; text-align: center;
-                  background: ${this.toastColor === "red"
-                  ? "rgba(239,68,68,0.1)"
-                  : "rgba(34,197,94,0.1)"};
-                  border: 1px solid ${this.toastColor === "red"
-                  ? "rgba(239,68,68,0.5)"
-                  : "rgba(34,197,94,0.5)"};
-                  color: white;
-                  box-shadow: 0 0 30px 0 ${this.toastColor === "red"
-                  ? "rgba(239,68,68,0.3)"
-                  : "rgba(34,197,94,0.3)"};
-                  backdrop-filter: blur(12px);"
+                data-game-toast
+                data-game-input-pass-through
+                class="fixed top-6 left-1/2 -translate-x-1/2 z-[1002]
+                       max-w-[90vw] pointer-events-auto touch-none select-none
+                       cursor-grab active:cursor-grabbing"
+                @pointerdown=${this.onToastPointerDown}
+                @pointermove=${this.onToastPointerMove}
+                @pointerup=${this.onToastPointerUp}
+                @pointercancel=${this.onToastPointerCancel}
                 @contextmenu=${(e: MouseEvent) => e.preventDefault()}
               >
-                ${typeof this.toastMessage === "string"
-                  ? html`<span class="font-medium">${this.toastMessage}</span>`
-                  : this.toastMessage}
+                <div
+                  data-game-toast-content
+                  class="px-6 py-4 rounded-xl"
+                  style="min-width: 200px; text-align: center;
+                  transform: translate3d(${this.toastDragOffset.x}px, ${this
+                    .toastDragOffset.y}px, 0);
+                  transition: ${this.toastPointerId === null
+                    ? "transform 180ms cubic-bezier(0.4, 0, 0.2, 1)"
+                    : "none"};
+                  background: ${this.toastColor === "red"
+                    ? "rgba(239,68,68,0.1)"
+                    : "rgba(34,197,94,0.1)"};
+                  border: 1px solid ${this.toastColor === "red"
+                    ? "rgba(239,68,68,0.5)"
+                    : "rgba(34,197,94,0.5)"};
+                  color: white;
+                  box-shadow: 0 0 30px 0 ${this.toastColor === "red"
+                    ? "rgba(239,68,68,0.3)"
+                    : "rgba(34,197,94,0.3)"};
+                  backdrop-filter: blur(12px);"
+                >
+                  ${typeof this.toastMessage === "string"
+                    ? html`<span class="font-medium"
+                        >${this.toastMessage}</span
+                      >`
+                    : this.toastMessage}
+                </div>
               </div>
             `
           : null}
@@ -214,8 +266,8 @@ export class HeadsUpMessage extends LitElement implements Controller {
                 class="fixed top-[15%] left-1/2 -translate-x-1/2 z-[799]
                             inline-flex items-center justify-center min-h-8 lg:min-h-10
                             w-fit max-w-[90vw]
-                            bg-gray-800/70 rounded-md lg:rounded-lg
-                            backdrop-blur-xs text-white text-md lg:text-xl px-3 lg:px-4 py-1
+                            hud-panel rounded-md lg:rounded-lg
+                            text-white text-md lg:text-xl px-3 lg:px-4 py-1
                             text-center break-words"
                 style="word-wrap: break-word; hyphens: auto;"
                 @contextmenu=${(e: MouseEvent) => e.preventDefault()}

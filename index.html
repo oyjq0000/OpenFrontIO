@@ -250,9 +250,17 @@
     <!-- Game components -->
     <div id="app"></div>
 
-    <!-- Bottom HUD: <sm=column, sm..lg=2col (HUD left | events right), lg+=3col grid centered -->
+    <!-- Bottom HUD: <sm=column, sm..lg=2col (HUD left | events right; flipped on
+         landscape phones so the events are on the left), lg+=3col grid centered.
+         It reaches up to just under the top HUD: 5rem at the least (the
+         player card, 66px at HUD size 1, and the spawn and immunity bars over
+         it), lower while warnings push the top HUD down, and under the lowest
+         of the card and the right HUD when the card wraps or the right HUD is
+         taller (--top-hud-bottom, in screen pixels, set by BottomHudTop.ts).
+         The events column takes no more than that height. -->
     <div
-      class="fixed bottom-0 left-0 w-full z-[200] flex flex-col pointer-events-none sm:flex-row sm:items-end lg:grid lg:grid-cols-[1fr_500px_1fr] lg:items-end min-[1200px]:px-4"
+      id="game-bottom-hud"
+      class="[body:not(.in-game)_&]:hidden! hud-zoom fixed top-[max(calc(5rem+var(--game-health-offset,0px)),calc(var(--top-hud-bottom,0px)/var(--hud-zoom,1)+0.5rem))] bottom-0 left-0 w-full z-[200] flex flex-col max-sm:justify-end pointer-events-none sm:flex-row sm:max-lg:landscape:flex-row-reverse sm:items-end lg:grid lg:grid-cols-[1fr_auto_1fr] lg:items-end min-[1200px]:px-4"
       style="
         padding-bottom: env(safe-area-inset-bottom);
         padding-left: env(safe-area-inset-left);
@@ -261,32 +269,73 @@
     >
       <!-- HUD: <sm contents (children join outer flex), sm+ flex-col 460px, lg+ col-2 -->
       <div
-        class="contents sm:flex sm:flex-col sm:pointer-events-none w-full sm:w-[500px] lg:col-start-2 sm:z-10"
+        class="contents sm:flex sm:flex-col sm:pointer-events-none w-full sm:w-[500px] lg:w-fit lg:min-w-[500px] lg:col-start-2 sm:z-10"
       >
         <attacks-display
-          class="w-full pointer-events-auto order-1 sm:order-none"
+          class="w-full lg:w-0 lg:min-w-full pointer-events-auto order-1 sm:order-none max-sm:side-bar:pe-8"
         ></attacks-display>
+        <!-- Above the control panel's stacking context: in portrait below lg
+             the unit bar inside it is fixed to the right edge and would
+             otherwise cover the panel's close button on phones. -->
         <tutorial-panel
-          class="hidden w-full order-3 sm:order-none"
+          class="hidden w-full lg:w-0 lg:min-w-full order-3 sm:order-none z-20 max-sm:side-bar:pe-8"
         ></tutorial-panel>
+        <!-- The unit bar is a row below the control panel from lg up, a row
+             above it on landscape phones, and a column fixed to the right edge
+             below lg in portrait (side-bar). The blur is off there: a
+             backdrop-filter would pin the fixed bar to this panel instead of
+             the screen. The control panel blurs itself instead, as the bar
+             is not inside it.
+             The panel runs on into the safe-area insets around it (home
+             indicator, notch) so its content reaches the screen edge. Only on
+             the edges it touches: left below lg (right instead on landscape
+             phones), right below sm, the bottom until it floats from 1200px.
+             While the attack ratio popup is open it's lifted above the events
+             column and the tutorial panel: below sm both sit just over the
+             panel, where the popup opens. -->
         <div
-          class="pointer-events-auto bg-gray-800/92 backdrop-blur-sm sm:rounded-tr-lg lg:rounded-t-lg min-[1200px]:rounded-lg shadow-lg order-3 sm:order-none"
+          class="flex flex-col pointer-events-auto hud-panel side-bar:backdrop-blur-none sm:rounded-tr-lg sm:max-lg:landscape:rounded-tr-none sm:max-lg:landscape:rounded-tl-lg lg:rounded-t-lg min-[1200px]:rounded-lg order-3 sm:order-none z-10 has-[[data-ratio-popup]]:z-30 max-[1200px]:-mb-[env(safe-area-inset-bottom)] max-lg:-ml-[env(safe-area-inset-left)] sm:max-lg:landscape:ml-0 max-sm:-mr-[env(safe-area-inset-right)] sm:max-lg:landscape:-mr-[env(safe-area-inset-right)]"
         >
-          <control-panel class="w-full"></control-panel>
-          <unit-display class="hidden lg:block w-full"></unit-display>
+          <control-panel
+            class="w-full side-bar:rounded-[inherit] side-bar:hud-backdrop"
+          ></control-panel>
+          <unit-display
+            class="block w-full max-lg:landscape:order-first side-bar:w-auto side-bar:fixed side-bar:top-1/2 side-bar:-translate-y-1/2 side-bar:right-[env(safe-area-inset-right)]"
+          ></unit-display>
         </div>
       </div>
 
-      <!-- events+chat: <sm between attacks and control (order-2), sm+ right side, lg+ col-3 -->
+      <!-- events+chat: <sm between attacks and control (order-2), sm+ right side, lg+ col-3.
+           sm and up in portrait below lg they clear the unit bar on the right edge.
+           On landscape phones they're on the left, run into the safe-area insets
+           like the control panel. Above the control panel's stacking context,
+           like the tutorial panel, so the portrait unit bar doesn't cover them.
+           Inside, they're drawn at the notifications' own size, kept to the
+           column's width: at a large size the rows wrap instead of pushing
+           the HUD aside or spilling over it.
+           They're kept to the column's height too, which ends under the top
+           HUD: below sm the column shrinks between the attacks and the
+           control panel, from sm it runs the bottom HUD's full height with
+           the events at its foot. Short of room, the routine events give way
+           first, then the important ones (both scroll); the alliance cards
+           carry buttons, so they stay whole, and scroll only when they alone
+           are taller than the column. -->
       <div
-        class="flex flex-col pointer-events-none items-end order-2 sm:order-none sm:flex-1 lg:col-start-3 lg:self-end lg:justify-end"
+        class="flex flex-col justify-end min-w-0 min-h-0 pointer-events-none order-2 sm:order-none z-20 sm:flex-1 sm:self-stretch sm:side-bar:pr-9 sm:max-lg:landscape:-ml-[env(safe-area-inset-left)] sm:max-lg:landscape:-mb-[env(safe-area-inset-bottom)] lg:col-start-3"
       >
-        <events-display
-          class="w-full sm:w-auto pointer-events-auto"
-        ></events-display>
-        <actionable-events
-          class="w-full sm:w-auto pointer-events-auto"
-        ></actionable-events>
+        <div
+          class="hud-zoom-feed flex flex-col min-h-0 items-end sm:max-lg:landscape:items-start"
+        >
+          <chat-display
+            class="w-full sm:w-auto max-w-full pointer-events-auto"
+          ></chat-display>
+          <events-display
+            class="flex flex-col min-h-0 w-full sm:w-auto max-w-full pointer-events-auto"
+          ></events-display>
+          <actionable-events
+            class="flex flex-col shrink-0 max-h-full w-full sm:w-auto max-w-full pointer-events-auto"
+          ></actionable-events>
+        </div>
       </div>
     </div>
 
@@ -294,7 +343,7 @@
     <!-- Runtime placeholders retained because GameRenderer wires them eagerly.
          They render empty in local single-player unless their in-game interaction
          is explicitly invoked; no multiplayer/API/ad script is initialized here. -->
-    <chat-display></chat-display>
+
     <emoji-table></emoji-table>
     <new-lobby-prompt></new-lobby-prompt>
     <chat-modal></chat-modal>
@@ -303,9 +352,27 @@
     <win-modal></win-modal>
     <onboarding-overlay></onboarding-overlay>
     <game-starting-modal></game-starting-modal>
-    <div class="flex flex-col items-end fixed top-0 right-0 z-1000 gap-2">
-      <game-right-sidebar></game-right-sidebar>
-      <replay-panel></replay-panel>
+    <!-- Top HUD: below lg each piece is fixed on its own. From lg, where the
+         leaderboard opens by default, they share one row, leaderboard | card |
+         sidebar: the card is centered when it fits and shifts right or narrows
+         to clear the open leaderboard instead of covering it. -->
+    <div
+      class="[body:not(.in-game)_&]:hidden! contents lg:fixed lg:top-0 lg:inset-x-0 lg:z-1000 lg:grid lg:grid-cols-[minmax(max-content,1fr)_minmax(0,max-content)_minmax(max-content,1fr)] lg:items-start lg:pointer-events-none"
+    >
+      <game-left-sidebar
+        class="hud-zoom lg:col-start-1 lg:justify-self-start"
+      ></game-left-sidebar>
+      <player-info-overlay
+        class="hud-zoom lg:col-start-2 lg:min-w-0"
+      ></player-info-overlay>
+      <div
+        id="game-right-hud"
+        style="margin-top: var(--game-health-offset, 0px)"
+        class="hud-zoom flex flex-col items-end gap-2 max-lg:fixed max-lg:top-0 max-lg:right-0 max-lg:z-1000 lg:col-start-3 lg:justify-self-end lg:pointer-events-auto"
+      >
+        <game-right-sidebar></game-right-sidebar>
+        <replay-panel></replay-panel>
+      </div>
     </div>
     <settings-modal></settings-modal>
     <!-- The in-game settings modal: the same component as #page-settings, but
@@ -320,9 +387,9 @@
     <immunity-timer></immunity-timer>
     <alert-frame></alert-frame>
     <multi-tab-modal></multi-tab-modal>
-    <game-left-sidebar></game-left-sidebar>
+
     <performance-overlay></performance-overlay>
-    <player-info-overlay></player-info-overlay>
+
     <heads-up-message></heads-up-message>
 
     <!-- Featured stream: direct <body> child (NOT inside the in-[.in-game]:hidden

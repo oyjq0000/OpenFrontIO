@@ -56,6 +56,7 @@ import {
   GameUpdateType,
   PlayerUpdate,
 } from "./GameUpdates";
+import { LaunchCandidate, pickLaunchSilo } from "./SiloLaunch";
 import { ReadonlyTileSet, TileSet } from "./TileSet";
 import {
   bumpTraversalGeneration,
@@ -1197,6 +1198,9 @@ export class PlayerImpl implements Player {
     this.lastEmbargoAllTick = this.mg.ticks();
   }
 
+  hasManualEmbargoAgainst(other: Player): boolean {
+    return this.embargoes.get(other.id())?.isTemporary === false;
+  }
   hasEmbargoAgainst(other: Player): boolean {
     return this.embargoes.has(other.id());
   }
@@ -1638,16 +1642,32 @@ export class PlayerImpl implements Player {
       }
     }
 
-    // only get missilesilos that are not on cooldown and not under construction
-    const readySilos = this.units(UnitType.MissileSilo).filter(
-      (silo) =>
-        silo.isActive() && !silo.isInCooldown() && !silo.isUnderConstruction(),
+    // Silos with a loaded tube, not under construction. Atom and hydrogen
+    // bombs queue behind a silo's earlier launches (NukeExecution); a MIRV
+    // leaves at once, so only its distance counts.
+    const waitsForSilo = nukeType !== UnitType.MIRV;
+    const candidates: (LaunchCandidate & { silo: Unit })[] = [];
+    for (const silo of this.units(UnitType.MissileSilo)) {
+      if (
+        silo.isActive() &&
+        !silo.isInCooldown() &&
+        !silo.isUnderConstruction()
+      ) {
+        candidates.push({
+          silo,
+          tile: silo.tile(),
+          lastDeparture: waitsForSilo ? silo.lastDeparture() : 0,
+        });
+      }
+    }
+    const picked = pickLaunchSilo(
+      mg,
+      candidates,
+      tile,
+      mg.ticks(),
+      mg.config().nukeSpeed(nukeType),
     );
-    readySilos.sort(
-      (a, b) =>
-        mg.manhattanDist(a.tile(), tile) - mg.manhattanDist(b.tile(), tile),
-    );
-    return readySilos[0]?.tile() ?? false;
+    return picked?.silo.tile() ?? false;
   }
 
   portSpawn(tile: TileRef, validTiles: TileRef[] | null): TileRef | false {

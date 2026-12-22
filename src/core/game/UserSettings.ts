@@ -186,6 +186,11 @@ export const LOADOUTS_KEY = "settings.cosmeticLoadouts";
 /** The loadout slot equip changes are written back into, if any. */
 export const ACTIVE_LOADOUT_KEY = "settings.activeLoadout";
 // Keep the existing storage key so the rename does not reset saved columns.
+export const LEADERBOARD_ROWS_KEY = "settings.leaderboardRows";
+export const LEADERBOARD_NEIGHBOURS_KEY = "settings.leaderboardNeighbours";
+export const LEADERBOARD_ROWS_MIN = 3;
+export const LEADERBOARD_ROWS_MAX = 10;
+export const REDUCE_MOTION_KEY = "settings.reduceMotion";
 export const PLAYER_STATS_COLUMNS_KEY = "settings.leaderboardColumns";
 export const TEAM_STATS_COLUMNS_KEY = "settings.teamStatsColumns";
 const STATS_COLUMNS_KEYS: Record<StatsTableKind, string> = {
@@ -384,6 +389,80 @@ export class UserSettings {
     return this.getBool("settings.emojis", true);
   }
 
+  hudOpacity() {
+    return Math.max(0, Math.min(1, this.getFloat("settings.hudOpacity", 1)));
+  }
+
+  setHudOpacity(value: number) {
+    this.setFloat("settings.hudOpacity", value);
+  }
+
+  /** The chosen HUD size, or null for automatic (see HudScale.ts). */
+  hudScale(): number | null {
+    const value = parseFloat(this.getString("settings.hudScale", "auto"));
+    return Number.isFinite(value) && value > 0 ? value : null;
+  }
+
+  setHudScale(value: number | null) {
+    this.setString("settings.hudScale", value === null ? "auto" : `${value}`);
+  }
+
+  /** The chosen notifications size, or null for automatic (see HudScale.ts). */
+  notificationScale(): number | null {
+    const value = parseFloat(
+      this.getString("settings.notificationScale", "auto"),
+    );
+    return Number.isFinite(value) && value > 0 ? value : null;
+  }
+
+  setNotificationScale(value: number | null) {
+    this.setString(
+      "settings.notificationScale",
+      value === null ? "auto" : `${value}`,
+    );
+  }
+
+  /** The player's Reduce motion choice, or null to follow the system (ReducedMotion.ts). */
+  reduceMotion(): boolean | null {
+    const value = this.getCached(REDUCE_MOTION_KEY);
+    if (value === "true") return true;
+    if (value === "false") return false;
+    return null;
+  }
+
+  setReduceMotion(value: boolean | null) {
+    if (value === null) this.removeCached(REDUCE_MOTION_KEY);
+    else this.setBool(REDUCE_MOTION_KEY, value);
+  }
+
+  leaderboardRows(): number | null {
+    const value = parseInt(this.getString(LEADERBOARD_ROWS_KEY, ""), 10);
+    if (isNaN(value)) return null;
+    return Math.max(
+      LEADERBOARD_ROWS_MIN,
+      Math.min(LEADERBOARD_ROWS_MAX, value),
+    );
+  }
+  setLeaderboardRows(rows: number | null): void {
+    if (rows === null) {
+      this.removeCached(LEADERBOARD_ROWS_KEY);
+      return;
+    }
+    const clamped = Math.max(
+      LEADERBOARD_ROWS_MIN,
+      Math.min(LEADERBOARD_ROWS_MAX, Math.round(rows)),
+    );
+    this.setString(LEADERBOARD_ROWS_KEY, `${clamped}`);
+  }
+
+  /** Whether your neighbours in the ranking are kept in view with your row. */
+  leaderboardNeighbours(): boolean {
+    return this.getBool(LEADERBOARD_NEIGHBOURS_KEY, true);
+  }
+
+  setLeaderboardNeighbours(shown: boolean): void {
+    this.setBool(LEADERBOARD_NEIGHBOURS_KEY, shown);
+  }
   performanceOverlay() {
     return this.getBool(PERFORMANCE_OVERLAY_KEY, false);
   }

@@ -385,6 +385,7 @@ export interface Execution {
 }
 
 export interface Attack {
+  borderTiles(): ReadonlySet<TileRef>;
   id(): string;
   retreating(): boolean;
   retreated(): boolean;
@@ -549,6 +550,7 @@ export interface Unit {
   reloadMissile(): void;
   isInCooldown(): boolean;
   missileTimerQueue(): number[];
+  lastDeparture(): Tick;
   samLauncherState(): SamLauncherState | undefined;
 
   // Trade Ships
@@ -561,6 +563,7 @@ export interface Unit {
 
   // Upgradable Structures
   level(): number;
+  placeAtLevel(level: number): void;
   increaseLevel(): void;
   decreaseLevel(destroyer?: Player): void;
 }
@@ -746,6 +749,7 @@ export interface Player {
 
   // Embargo
   hasEmbargoAgainst(other: Player): boolean;
+  hasManualEmbargoAgainst(other: Player): boolean;
   tradingPartners(): Player[];
   addEmbargo(other: Player, isTemporary: boolean): void;
   getEmbargoes(): Embargo[];
@@ -780,6 +784,8 @@ export interface Player {
 }
 
 export interface Game extends GameMap {
+  executions(): Execution[];
+  nationMirvTargets(): Map<PlayerID, Tick>;
   // Map & Dimensions
   isOnMap(cell: Cell): boolean;
   width(): number;

@@ -219,11 +219,11 @@ exports[`train scenarios > factory and one city 1`] = `
 exports[`train scenarios > two factories and two cities 1`] = `
 {
   "aExternalTradeGold": 0n,
-  "aGoldDelta": 290000n,
-  "aGoldPerMinute": 58000,
-  "aSelfTradeGold": 290000n,
+  "aGoldDelta": 330000n,
+  "aGoldPerMinute": 66000,
+  "aSelfTradeGold": 330000n,
   "bExternalTradeGold": 0n,
   "bGoldDelta": 0n,
-  "trainUnitsSeen": 280,
+  "trainUnitsSeen": 322,
 }
 `;

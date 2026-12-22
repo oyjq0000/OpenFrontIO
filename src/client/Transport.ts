@@ -1040,3 +1040,11 @@ export class Transport {
     this.socket = null;
   }
 }
+
+export function counterAttackTroops(
+  incomingTroops: number,
+  available: number,
+): number {
+  if (!Number.isFinite(incomingTroops)) return available;
+  return Math.min(incomingTroops, available);
+}

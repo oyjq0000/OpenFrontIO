@@ -1,4 +1,5 @@
-import { Game, Player, PlayerType } from "../../game/Game";
+import { PlayerType } from "src/core/game/Game";
+import { Game, Player } from "../../game/Game";
 
 /**
  * Cache for "which water components does each nation share with a
@@ -30,6 +31,11 @@ export class SharedWaterCache {
   private playerWater = new Map<Player, PlayerWater>();
 
   constructor(private game: Game) {}
+
+  /**
+   * The last build is state, not a cache: callers read it while it is up to
+   * TTL_TICKS stale. playerWater is a transparent cache and is not stored.
+   */
 
   get(player: Player): Set<number> | null {
     const tick = this.game.ticks();

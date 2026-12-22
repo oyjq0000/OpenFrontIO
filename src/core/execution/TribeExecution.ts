@@ -3,7 +3,7 @@ import { PseudoRandom } from "../PseudoRandom";
 import { simpleHash } from "../Util";
 import { AllianceExtensionExecution } from "./alliance/AllianceExtensionExecution";
 import { DeleteUnitExecution } from "./DeleteUnitExecution";
-import { AiAttackBehavior } from "./utils/AiAttackBehavior";
+import { TribeAttackBehavior } from "./TribeAttackBehavior";
 
 export class TribeExecution implements Execution {
   private active = true;
@@ -11,7 +11,7 @@ export class TribeExecution implements Execution {
   private mg: Game;
   private neighborsTerraNullius = true;
 
-  private attackBehavior: AiAttackBehavior | null = null;
+  private attackBehavior: TribeAttackBehavior | null = null;
   private attackRate: number;
   private attackTick: number;
   private triggerRatio: number;
@@ -45,7 +45,7 @@ export class TribeExecution implements Execution {
     }
 
     if (this.attackBehavior === null) {
-      this.attackBehavior = new AiAttackBehavior(
+      this.attackBehavior = new TribeAttackBehavior(
         this.random,
         this.mg,
         this.tribe,

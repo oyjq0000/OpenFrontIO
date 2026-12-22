@@ -25,6 +25,8 @@ import {
   ConfirmGhostStructureEvent,
   MouseMoveEvent,
   MouseUpEvent,
+  TouchGhostPlacementMoveEvent,
+  TouchGhostPlacementSelectEvent,
 } from "../InputHandler";
 import { buildNukeTrajectory, MapRenderer } from "../render/gl";
 import type { SAMInfo } from "../render/gl/utils/NukeTrajectory";
@@ -76,6 +78,7 @@ export class BuildPreviewController implements Controller {
   private readonly usedSafetyAllies: Set<number> = new Set();
   private readonly mousePos = { x: 0, y: 0 };
   private lastGhostQueryAt: number = 0;
+  private dragRelease: MouseUpEvent | null = null;
   private pendingConfirm: MouseUpEvent | null = null;
 
   // Buildable validation runs on the snapped tile under the cursor, but the
@@ -107,11 +110,15 @@ export class BuildPreviewController implements Controller {
   init() {
     this.eventBus.on(MouseMoveEvent, (e) => this.moveGhost(e));
     this.eventBus.on(MouseUpEvent, (e) => this.requestConfirmStructure(e));
-    this.eventBus.on(ConfirmGhostStructureEvent, () =>
-      this.requestConfirmStructure(
-        new MouseUpEvent(this.mousePos.x, this.mousePos.y),
-      ),
-    );
+    this.eventBus.on(TouchGhostPlacementMoveEvent, (e) => this.moveGhost(e));
+    this.eventBus.on(TouchGhostPlacementSelectEvent, () => {
+      this.pendingConfirm = null;
+    });
+    this.eventBus.on(ConfirmGhostStructureEvent, (event) => {
+      const click = new MouseUpEvent(this.mousePos.x, this.mousePos.y);
+      if (event.endsPlacement) this.dragRelease = click;
+      this.requestConfirmStructure(click);
+    });
 
     // Re-emit the ghost each render frame at the cursor's current world
     // position (sub-tile). Buildable validation still runs on the snapped
@@ -584,7 +591,7 @@ export class BuildPreviewController implements Controller {
           isNuke ? this.uiState.upgradeMultiplier || 1 : undefined,
         ),
       );
-      if (!shouldPreserveGhostAfterBuild(unitType)) {
+      if (e === this.dragRelease || !shouldPreserveGhostAfterBuild(unitType)) {
         this.removeGhostStructure();
       }
     } else {

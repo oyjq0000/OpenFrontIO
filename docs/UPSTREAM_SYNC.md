@@ -86,3 +86,12 @@ The release adds code, tests and English labels. Source maps, images, audio, fon
 OpenFront PR #6594, source commit `f12731759cdc7ad812bd0b0be153707359d3185b`, limits island reachability checks to the 20 nearest eligible players and uses stable counting sort by column for border tile lists of 1,024 or more. The island search change lives in the fork's `AiAttackBehavior`.
 
 A blockaded nation can now skip a reachable opponent ranked below the first 20. The port uses OpenFront code and tests under the existing AGPLv3 and Section 7 terms. The release's Source link identifies the exact modified fork revision. [Original change and regression cases](https://github.com/openfrontio/OpenFrontIO/commit/f12731759cdc7ad812bd0b0be153707359d3185b)
+
+## 2026-12-22 Realmspan Solo strategy and HUD update
+
+Based on [OpenFront v0.38.3](https://github.com/openfrontio/OpenFrontIO/tree/0fa969729af9571dd620aa9e5018b37f72a46063). The port uses the existing local entry point and worker. The exact source of this modified edition is linked in the game.
+
+- The Solo HUD uses the release's troop and gold meters, build bar, attack rows, notifications, alliance cards, in-match standings, column and row controls, and graphics preferences for scale, motion and opacity. The launcher uses the existing World thumbnail. Local controls, the six-step guided tutorial, stored names and presets remain available. The in-game standings are per match.
+- Nations now weigh territorial pressure, island targets, reserves, incoming missiles and defensive coverage. The port adapts the separate tribe and nation AI to the original engine and retains its local tutorial exception. It integrates the factory train curve, the silo departure schedule and arrival-based targeting, attack embargo handling, build and donation checks, and rejection of empty boats. Updated deterministic economy fixtures reflect these rules.
+- Scope excludes upstream accounts, ads, premium features, matchmaking, scenario services, new map data, cloud saves and the replay snapshot system. The remote services and commercial client are outside this build.
+- The 14 additional SVGs in resources/images and English interface labels come from that same release under LICENSE-ASSETS. The code and asset license texts match the fork. No package, font, audio, model, external service or proprietary resource is added. See NOTICE.md and docs/THIRD_PARTY_LICENSES.md.

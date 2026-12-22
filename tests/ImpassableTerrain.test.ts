@@ -1,10 +1,11 @@
 import { encodeTerrainTile } from "../src/client/render/gl/utils/ColorUtils";
 import { AttackExecution } from "../src/core/execution/AttackExecution";
 import { NationAllianceBehavior } from "../src/core/execution/nation/NationAllianceBehavior";
+import { NationAttackBehavior } from "../src/core/execution/nation/NationAttackBehavior";
 import { NationEmojiBehavior } from "../src/core/execution/nation/NationEmojiBehavior";
+import { NationWarshipBehavior } from "../src/core/execution/nation/NationWarshipBehavior";
 import { NukeExecution } from "../src/core/execution/NukeExecution";
 import { PlayerExecution } from "../src/core/execution/PlayerExecution";
-import { AiAttackBehavior } from "../src/core/execution/utils/AiAttackBehavior";
 import {
   Difficulty,
   Game,
@@ -459,7 +460,7 @@ describe("Impassable Terrain", () => {
         nation,
         emojiBehavior,
       );
-      const attackBehavior = new AiAttackBehavior(
+      const attackBehavior = new NationAttackBehavior(
         new PseudoRandom(42),
         game,
         nation,
@@ -468,6 +469,12 @@ describe("Impassable Terrain", () => {
         0.0, // expandRatio
         allianceBehavior,
         emojiBehavior,
+        new NationWarshipBehavior(
+          new PseudoRandom(42),
+          game,
+          nation,
+          emojiBehavior,
+        ),
       );
 
       // Directly send an attack on the enemy — this should succeed.

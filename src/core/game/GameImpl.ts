@@ -75,6 +75,10 @@ export function createGame(
 export type CellString = string;
 
 export class GameImpl implements Game {
+  private readonly mirvTargets = new Map<PlayerID, number>();
+  nationMirvTargets() {
+    return this.mirvTargets;
+  }
   private _ticks = 0;
   private startTick: number | null = null;
 
@@ -412,6 +416,12 @@ export class GameImpl implements Game {
         `cannot accept alliance request, already allied with ${recipient.name()}`,
       );
     }
+
+    // Lift temporary attack embargoes even when a Nation accepts.
+    if (requestor.hasEmbargoAgainst(recipient))
+      requestor.endTemporaryEmbargo(recipient);
+    if (recipient.hasEmbargoAgainst(requestor))
+      recipient.endTemporaryEmbargo(requestor);
 
     // Create and register the new alliance
     const alliance = new AllianceImpl(
