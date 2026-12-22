@@ -1,31 +1,49 @@
 import {
   Difficulty,
-  Game,
   GameMode,
   Gold,
-  Player,
   PlayerType,
   Relation,
   Structures,
+  TerraNullius,
   Tick,
-  Unit,
   UnitType,
-} from "../../game/Game";
-import { TileRef, euclDistFN } from "../../game/GameMap";
-import { UniversalPathFinding } from "../../pathfinding/PathFinder";
-import { PseudoRandom } from "../../PseudoRandom";
-import { assertNever, boundingBoxTiles } from "../../Util";
+} from "src/core/game/Game";
+import { euclDistFN, TileRef } from "src/core/game/GameMap";
+import { PseudoRandom } from "src/core/PseudoRandom";
+import { assertNever } from "src/core/Util";
+import { Attack, Game, Player, Unit } from "../../game/Game";
 import { NukeExecution } from "../NukeExecution";
 import { UpgradeStructureExecution } from "../UpgradeStructureExecution";
 import { closestTwoTiles } from "../Util";
-import { AiAttackBehavior } from "../utils/AiAttackBehavior";
+import { NationAttackBehavior } from "./NationAttackBehavior";
 import { EMOJI_NUKE, NationEmojiBehavior } from "./NationEmojiBehavior";
-import { findRunawayLeader, randTerritoryTileArray } from "./NationUtils";
-
-/** Cap on silo levels reachable via maybeDestroyEnemySam's upgrade fallback. */
-type NukeType = UnitType.AtomBomb | UnitType.HydrogenBomb;
-
-const MAX_NATION_SILO_UPGRADE_LEVEL = 5;
+import {
+  isMirvWorthSavingFor,
+  victoryDenialTarget,
+} from "./NationMIRVBehavior";
+import {
+  blastHitsFriendly,
+  enemyLandBlastCoverage,
+  everyCircleTile,
+  IncomingNuke,
+  incomingNukes,
+  isCoveredByEnemySam,
+  isNukeAlreadyLandingNear,
+  isTrajectoryInterceptableBySam,
+  NukeType,
+  planSamSalvo,
+  samReach,
+  samsNear,
+  siloToUpgradeForSalvo,
+  sparesLandOf,
+} from "./NationNukePlanning";
+import {
+  isSaveUpWithinReach,
+  type NukeFund,
+  randTerritoryTileArray,
+  runawayLeaderToNuke,
+} from "./NationUtils";
 
 /**
  * Level-weighted structure density (sum of structure levels per tile owned)
@@ -49,25 +67,64 @@ const MIN_BLAST_COVERAGE: Record<NukeType, number> = {
 /** Tile score bonus for a blast that hits nothing but enemy land. */
 const FULL_BLAST_COVERAGE_VALUE = 50_000;
 
+/** A strike target has at least this share of our troops; weaker ones fall to plain attacks. */
+const STRIKE_MIN_TROOP_RATIO = 0.5;
+
+/** In FFA, no nukes on an enemy whose army is under this share of the army of the friend it fights. */
+const MIN_THREAT_RATIO: Record<Difficulty, number> = {
+  [Difficulty.Easy]: 0,
+  [Difficulty.Medium]: 0.2,
+  [Difficulty.Hard]: 0.35,
+  [Difficulty.Impossible]: 0.5,
+};
+
+/** Hard & Impossible strike only if the follow-up attack can send this share of the target's troops. */
+const STRIKE_MIN_STACK_RATIO = 0.5;
+
+/** Tiles kept between a strike's blast and our land, so the front survives for the follow-up attack. */
+const STRIKE_BORDER_MARGIN = 10;
+
+/** Ticks a strike waits for its bomb to spawn before it's dropped. */
+const STRIKE_SPAWN_TICKS = 10;
+
+/** Hard & Impossible: ticks after a launch until that nuke's perceived price is back down to its real price */
+const NUKE_PRICE_MEMORY_TICKS = 3000;
+
+/** Teams: atom bombs' worth of nukes flying at a player's land from which we'd rather nuke another enemy. */
+const TEAM_NUKE_SATURATION = 3;
+
+/** Teams: players we look for a nuke spot on before giving up for this round. */
+const MAX_TEAM_NUKE_TARGETS = 3;
+
+interface Strike {
+  target: Player;
+  tile: TileRef;
+  tick: Tick;
+  nuke: Unit | null;
+}
+
 export class NationNukeBehavior {
-  private readonly recentlySentNukes: [
+  private recentlySentNukes: [
     Tick,
     TileRef,
     UnitType.AtomBomb | UnitType.HydrogenBomb,
   ][] = [];
   private atomBombsLaunched = 0;
   private atomBombPerceivedCost = this.cost(UnitType.AtomBomb);
+  private atomBombLastLaunch: Tick | null = null;
   private hydrogenBombsLaunched = 0;
   private hydrogenBombPerceivedCost = this.cost(UnitType.HydrogenBomb);
-  // Make 1/3 of nations "hydro-nations" that only throw hydrogen bombs (to reduce atom bomb spam)
-  private readonly isHydroNation: boolean = this.random.chance(3);
+  private hydrogenBombLastLaunch: Tick | null = null;
+  // Hard & Impossible: nukes in flight that we follow up with an attack when they land
+  private strikes: Strike[] = [];
 
   constructor(
     private random: PseudoRandom,
     private game: Game,
     private player: Player,
-    private attackBehavior: AiAttackBehavior,
+    private attackBehavior: NationAttackBehavior,
     private emojiBehavior: NationEmojiBehavior,
+    private nukeFund: NukeFund | null = null,
   ) {}
 
   maybeSendNuke() {
@@ -75,6 +132,8 @@ export class NationNukeBehavior {
     const config = this.game.config();
     if (
       silos.length === 0 ||
+      // No bomb can launch yet
+      this.game.isSpawnImmunityActive() ||
       config.isUnitDisabled(UnitType.MissileSilo) ||
       (config.isUnitDisabled(UnitType.AtomBomb) &&
         config.isUnitDisabled(UnitType.HydrogenBomb))
@@ -82,65 +141,132 @@ export class NationNukeBehavior {
       return;
     }
 
-    const nukeTarget = this.findBestNukeTarget();
-    if (nukeTarget === null) {
+    const saving = this.isSavingForMirv();
+    // Only looked up once needed: most rounds end before that
+    let found: IncomingNuke[] | null = null;
+    const incoming = () => (found ??= incomingNukes(this.game));
+    const targets = this.nukeTargetsToTry(incoming);
+    // The runaway leader, and while saving up for a MIRV a player close to winning, come next,
+    // for when our first pick is held back or offers no spot
+    const leader = runawayLeaderToNuke(this.game, this.player);
+    const denial = saving ? victoryDenialTarget(this.game, this.player) : null;
+    const exempt = [leader, denial].filter((p): p is Player => p !== null);
+    for (const p of exempt) {
+      if (!targets.includes(p)) targets.push(p);
+    }
+    if (targets.length === 0) {
       return;
     }
 
+    // Only the runaway leader gets the gold set aside for it
+    const gold = this.player.gold();
+    const othersGold = gold - (this.nukeFund?.nukeFund() ?? 0n);
+    const budget = (target: Player) => (target === leader ? gold : othersGold);
+    const nukeTypes = this.nukeTypesToTry(othersGold);
+    const leaderNukeTypes = leader === null ? [] : this.nukeTypesToTry(gold);
+    if (nukeTypes.length === 0 && leaderNukeTypes.length === 0) {
+      return;
+    }
+
+    this.removeOldNukeEvents();
+    let salvoTarget: Player | null = null;
+    for (const [i, target] of targets.entries()) {
+      // Saving up for a MIRV holds nukes back, but not from those two
+      const held = saving && !exempt.includes(target);
+      if (!this.mayNuke(target, held)) {
+        // Without either to fall back on, a first pick we may not nuke ends the round
+        if (i === 0 && exempt.length === 0) return;
+        continue;
+      }
+      const types = target === leader ? leaderNukeTypes : nukeTypes;
+      if (types.length === 0) continue;
+      if (!held) salvoTarget ??= target;
+      const launched = this.tryNuke(target, types, silos, incoming());
+      if (launched !== null) {
+        if (target === leader) {
+          this.nukeFund?.spendNukeFund(this.cost(launched));
+        }
+        return;
+      }
+    }
     if (
-      nukeTarget.type() === PlayerType.Bot || // Don't nuke tribes (as opposed to nations and humans)
-      this.player.isOnSameTeam(nukeTarget) ||
-      this.attackBehavior.shouldAttack(nukeTarget) === false
+      this.game.config().gameConfig().difficulty === Difficulty.Impossible &&
+      salvoTarget !== null
     ) {
-      return;
+      this.maybeDestroyEnemySam(
+        salvoTarget,
+        incoming(),
+        budget(salvoTarget),
+        salvoTarget === leader,
+      );
     }
+  }
 
-    const nukeTypes = this.nukeTypesToTry();
-    if (nukeTypes.length === 0) {
-      return;
-    }
+  private mayNuke(target: Player, held: boolean): boolean {
+    return (
+      target.type() !== PlayerType.Bot && // Don't nuke tribes (as opposed to nations and humans)
+      !this.player.isOnSameTeam(target) &&
+      this.attackBehavior.shouldAttack(target) &&
+      // While saving up for a MIRV, Hard & Impossible only nuke back at players hitting them
+      (!held || this.isHittingUs(target))
+    );
+  }
 
-    const structures = nukeTarget.units(Structures.types);
+  /** Launches our best nuke at the best spot on target and returns its type; null if no spot is worth any of nukeTypes. */
+  private tryNuke(
+    target: Player,
+    nukeTypes: NukeType[],
+    silos: Unit[],
+    incoming: IncomingNuke[],
+  ): NukeType | null {
+    const strike = this.isStrike(target);
+    const structures = target.units(Structures.types);
     const difficulty = this.game.config().gameConfig().difficulty;
     // Use more random tiles on Impossible difficulty to improve chances of finding a perfect SAM outranging spot
     const numRandomTiles = difficulty === Difficulty.Impossible ? 30 : 10;
     const randomTiles = randTerritoryTileArray(
       this.random,
       this.game,
-      nukeTarget,
+      target,
       numRandomTiles,
     );
     const candidates = new Set(
       randomTiles.concat(structures.map((u) => u.tile())),
     );
-    this.removeOldNukeEvents();
 
     for (const nukeType of nukeTypes) {
       const tile = this.findBestNukeTile(
         nukeType,
-        nukeTarget,
+        target,
         candidates,
         silos,
         structures,
+        strike,
+        incoming,
       );
-      if (tile !== null) {
-        this.sendNuke(tile, nukeType, nukeTarget);
-        return;
+      if (tile === null) continue;
+      this.sendNuke(tile, nukeType, target);
+      if (strike && this.followsUpStrikes()) {
+        this.strikes.push({
+          target,
+          tile,
+          tick: this.game.ticks(),
+          nuke: null,
+        });
       }
+      return nukeType;
     }
-    if (difficulty === Difficulty.Impossible) {
-      this.maybeDestroyEnemySam(nukeTarget);
-    }
+    return null;
   }
 
   /** Hydrogen bomb first; on Hard & Impossible, an atom bomb if no spot is worth a hydrogen bomb. */
-  private nukeTypesToTry(): NukeType[] {
+  private nukeTypesToTry(budget: Gold): NukeType[] {
     const config = this.game.config();
     const difficulty = config.gameConfig().difficulty;
     const types: NukeType[] = [];
     if (
       !config.isUnitDisabled(UnitType.HydrogenBomb) &&
-      this.player.gold() >= this.getPerceivedNukeCost(UnitType.HydrogenBomb)
+      budget >= this.getPerceivedNukeCost(UnitType.HydrogenBomb)
     ) {
       types.push(UnitType.HydrogenBomb);
     }
@@ -149,8 +275,7 @@ export class NationNukeBehavior {
         difficulty === Difficulty.Hard ||
         difficulty === Difficulty.Impossible) &&
       !config.isUnitDisabled(UnitType.AtomBomb) &&
-      (!this.isHydroNation || this.isUnderHeavyAttack()) &&
-      this.player.gold() >= this.getPerceivedNukeCost(UnitType.AtomBomb)
+      budget >= this.getPerceivedNukeCost(UnitType.AtomBomb)
     ) {
       types.push(UnitType.AtomBomb);
     }
@@ -163,20 +288,40 @@ export class NationNukeBehavior {
     candidates: Set<TileRef>,
     silos: Unit[],
     structures: Unit[],
+    strike: boolean,
+    incoming: IncomingNuke[],
   ): TileRef | null {
     const difficulty = this.game.config().gameConfig().difficulty;
     const range = this.game.config().nukeMagnitudes(nukeType).outer;
     const scored: { tile: TileRef; score: number }[] = [];
+    // On Hard & Impossible, avoid trajectories that can be intercepted by enemy SAMs
+    const avoidsSams =
+      difficulty === Difficulty.Hard || difficulty === Difficulty.Impossible;
+    // Only the owner decides, and neighboring rim tiles mostly share it
+    let validOwner: number | null = null;
+    const isValid = (t: TileRef) => {
+      const owner = this.game.ownerID(t);
+      if (owner === validOwner) return true;
+      if (!this.isValidNukeTile(t, nukeTarget)) return false;
+      validOwner = owner;
+      return true;
+    };
 
-    outer: for (const tile of candidates) {
-      // Cheap pre-filter, blastHitsFriendlyLand() checks the whole blast of the winner
-      const boundingBox = boundingBoxTiles(this.game, tile, range)
+    for (const tile of candidates) {
+      // Most spots fail here, long before the costlier checks below
+      if (
+        avoidsSams &&
+        isCoveredByEnemySam(this.game, this.player, tile, nukeType)
+      ) {
+        continue;
+      }
+      // Cheap pre-filter on the blast's rim, blastHitsFriendly checks the whole blast of the winner
+      if (
+        !everyCircleTile(this.game, tile, range, isValid) ||
         // Add radius / 2 in case there is a piece of unwanted territory inside the outer radius that we miss.
-        .concat(boundingBoxTiles(this.game, tile, Math.floor(range / 2)));
-      for (const t of boundingBox) {
-        if (!this.isValidNukeTile(t, nukeTarget)) {
-          continue outer;
-        }
+        !everyCircleTile(this.game, tile, Math.floor(range / 2), isValid)
+      ) {
+        continue;
       }
       const spawnTile = this.player.canBuild(nukeType, tile);
       if (spawnTile === false) continue;
@@ -184,23 +329,36 @@ export class NationNukeBehavior {
       // Above Easy, skip spots that are already being nuked or where the blast would be mostly wasted
       let coverage = 0;
       if (difficulty !== Difficulty.Easy) {
-        if (this.isNukeAlreadyLandingNear(tile, nukeType)) continue;
-        coverage = this.enemyLandBlastCoverage(tile, nukeType);
+        if (isNukeAlreadyLandingNear(this.game, incoming, tile, nukeType)) {
+          continue;
+        }
+        coverage = enemyLandBlastCoverage(
+          this.game,
+          this.player,
+          tile,
+          nukeType,
+        );
         if (coverage < MIN_BLAST_COVERAGE[nukeType]) continue;
       }
 
-      // On Hard & Impossible, avoid trajectories that can be intercepted by enemy SAMs
       if (
-        (difficulty === Difficulty.Hard ||
-          difficulty === Difficulty.Impossible) &&
-        this.isTrajectoryInterceptableBySam(spawnTile, tile)
+        avoidsSams &&
+        isTrajectoryInterceptableBySam(
+          this.game,
+          this.player,
+          spawnTile,
+          tile,
+          nukeType,
+        )
       ) {
         continue;
       }
 
       const value = this.nukeTileScore(tile, silos, structures, nukeType);
-      // Impossible only nukes spots with structure value
-      if (difficulty === Difficulty.Impossible ? value <= 0 : value < 0) {
+      // Impossible only nukes spots with structure value, unless it's after the troops
+      if (
+        difficulty === Difficulty.Impossible && !strike ? value <= 0 : value < 0
+      ) {
         continue;
       }
       scored.push({
@@ -210,47 +368,93 @@ export class NationNukeBehavior {
     }
     // Stable sort: on ties the earlier candidate wins
     scored.sort((a, b) => b.score - a.score);
+    const margin = strike ? STRIKE_BORDER_MARGIN : 0;
     const best = scored.find(
-      ({ tile }) => !this.blastHitsFriendlyLand(tile, nukeType),
+      ({ tile }) =>
+        !blastHitsFriendly(this.game, this.player, tile, nukeType, margin),
     );
     return best?.tile ?? null;
   }
 
+  /** Whether a nuke on target is a strike: one that softens it up for our attack. */
+  private isStrike(target: Player): boolean {
+    const { difficulty } = this.game.config().gameConfig();
+    switch (difficulty) {
+      case Difficulty.Easy:
+        return false;
+      case Difficulty.Medium:
+        return this.ourTroopsAttacking(target) > 0;
+      case Difficulty.Hard:
+      case Difficulty.Impossible:
+        return this.canStrike(target);
+      default:
+        assertNever(difficulty);
+    }
+  }
+
+  /** In FFA our top pick; in Teams a few picks, players already bombarded heavily last. */
+  private nukeTargetsToTry(incoming: () => IncomingNuke[]): Player[] {
+    if (this.game.config().gameConfig().gameMode !== GameMode.Team) {
+      const target = this.findBestNukeTarget();
+      return target === null ? [] : [target];
+    }
+    const loads = incomingNukeLoads(this.game, incoming());
+    const fresh: Player[] = [];
+    const bombarded: Player[] = [];
+    for (const target of this.nukeTargets()) {
+      if (
+        target.type() === PlayerType.Bot ||
+        this.player.isOnSameTeam(target) ||
+        fresh.includes(target) ||
+        bombarded.includes(target)
+      ) {
+        continue;
+      }
+      if ((loads.get(target) ?? 0) >= TEAM_NUKE_SATURATION) {
+        bombarded.push(target);
+      } else if (fresh.push(target) === MAX_TEAM_NUKE_TARGETS) {
+        break;
+      }
+    }
+    return fresh.concat(bombarded).slice(0, MAX_TEAM_NUKE_TARGETS);
+  }
+
   findBestNukeTarget(): Player | null {
+    const first = this.nukeTargets().next();
+    return first.done ? null : first.value;
+  }
+
+  /** Who we'd nuke, most urgent first; a player may come up more than once. */
+  private *nukeTargets(): Generator<Player> {
+    const { difficulty, gameMode } = this.game.config().gameConfig();
     // On Hard & Impossible with only 2 players left, target the only other one
-    const { difficulty: diff } = this.game.config().gameConfig();
     if (
-      (diff === Difficulty.Hard || diff === Difficulty.Impossible) &&
+      (difficulty === Difficulty.Hard ||
+        difficulty === Difficulty.Impossible) &&
       this.game.players().length === 2
     ) {
       const other = this.game.players().find((p) => p !== this.player);
       if (other) {
-        return other;
+        yield other;
+        return;
       }
     }
 
     // Retaliate against incoming attacks (Most important!)
     const incomingAttackPlayer = this.attackBehavior.findIncomingAttackPlayer();
-    if (incomingAttackPlayer) {
-      return incomingAttackPlayer;
+    if (
+      incomingAttackPlayer &&
+      !this.isHarmlessTo(incomingAttackPlayer, this.player)
+    ) {
+      yield incomingAttackPlayer;
     }
 
-    // On Impossible, the richest nation hunts very high structure density targets
-    // Restricting to the richest nation prevents every impossible nation
-    // from piling onto the same compact player.
-    if (
-      diff === Difficulty.Impossible &&
-      this.isRichestNation() &&
-      this.random.chance(2)
-    ) {
-      const denseTarget = this.findHighDensityTarget();
-      if (denseTarget !== null) {
-        return denseTarget;
-      }
-    }
+    yield* this.incomingNukeSenders();
+
+    // In Teams, back up teammates in their fights before starting our own
+    yield* this.teamFightTargets();
 
     // On impossible difficulty, prioritize nuking the crown if they have more than 50% of the map
-    const { difficulty, gameMode } = this.game.config().gameConfig();
     if (difficulty === Difficulty.Impossible && gameMode === GameMode.FFA) {
       const numTilesWithoutFallout =
         this.game.numLandTiles() - this.game.numTilesWithFallout();
@@ -264,9 +468,29 @@ export class NationNukeBehavior {
         if (crown && crown !== this.player && !this.player.isFriendly(crown)) {
           const crownShare = crown.numTilesOwned() / numTilesWithoutFallout;
           if (crownShare > CROWN_NEAR_WIN_SHARE) {
-            return crown;
+            yield crown;
           }
         }
+      }
+    }
+
+    // Soften up a neighbor about as strong as us before attacking it
+    const strikeTarget = this.findStrikeTarget();
+    if (strikeTarget !== null) {
+      yield strikeTarget;
+    }
+
+    // On Impossible, the richest nation hunts very high structure density targets
+    // Restricting to the richest nation prevents every impossible nation
+    // from piling onto the same compact player.
+    if (
+      difficulty === Difficulty.Impossible &&
+      this.isRichestNation() &&
+      this.random.chance(2)
+    ) {
+      const denseTarget = this.findHighDensityTarget();
+      if (denseTarget !== null) {
+        yield denseTarget;
       }
     }
 
@@ -278,8 +502,9 @@ export class NationNukeBehavior {
       for (const target of ally.targets()) {
         if (target === this.player) continue;
         if (this.player.isFriendly(target)) continue;
+        if (this.isHarmlessTo(target, ally)) continue;
         // Found a valid ally target to nuke
-        return target;
+        yield target;
       }
     }
 
@@ -293,23 +518,162 @@ export class NationNukeBehavior {
 
       const otherMaxTroops = this.game.config().maxTroops(other);
       if (myMaxTroops >= otherMaxTroops * 2) continue;
+      if (this.isHarmlessTo(other, this.player)) continue;
 
-      return other;
+      yield other;
     }
 
     // In FFAs, nuke the crown if they're far enough ahead
     const crownTarget = this.findFFACrownTarget();
     if (crownTarget) {
-      return crownTarget;
+      yield crownTarget;
     }
 
     // In Teams, nuke the strongest team
-    const teamTarget = this.findStrongestTeamTarget();
-    if (teamTarget) {
-      return teamTarget;
-    }
+    yield* this.strongestTeamTargets();
+  }
 
+  /** A player not much weaker than us: Medium one it's attacking, Hard & Impossible the strongest neighbor they can follow up on. */
+  private findStrikeTarget(): Player | null {
+    const myTroops = this.player.troops();
+    const isCandidate = (other: Player | TerraNullius): other is Player =>
+      other.isPlayer() &&
+      other.type() !== PlayerType.Bot &&
+      !this.player.isFriendly(other) &&
+      other.troops() >= myTroops * STRIKE_MIN_TROOP_RATIO;
+
+    const { difficulty } = this.game.config().gameConfig();
+    switch (difficulty) {
+      case Difficulty.Easy:
+        return null;
+      case Difficulty.Medium:
+        for (const attack of this.player.outgoingAttacks()) {
+          const target = attack.target();
+          if (isCandidate(target)) return target;
+        }
+        return null;
+      case Difficulty.Hard:
+      case Difficulty.Impossible: {
+        let best: Player | null = null;
+        for (const other of this.player.nearby()) {
+          if (!isCandidate(other)) continue;
+          if (best !== null && other.troops() <= best.troops()) continue;
+          if (this.canStrike(other)) best = other;
+        }
+        return best;
+      }
+      default:
+        assertNever(difficulty);
+    }
+  }
+
+  /** Whether target isn't much weaker than us and the attack right after our nuke could send enough troops into it by land. */
+  private canStrike(target: Player): boolean {
+    return (
+      target.type() !== PlayerType.Bot &&
+      !this.player.isFriendly(target) &&
+      target.troops() >= this.player.troops() * STRIKE_MIN_TROOP_RATIO &&
+      this.attackBehavior.strikeTroops(target) >=
+        target.troops() * STRIKE_MIN_STACK_RATIO &&
+      this.player.sharesBorderWith(target)
+    );
+  }
+
+  private followsUpStrikes(): boolean {
+    const { difficulty } = this.game.config().gameConfig();
+    return (
+      difficulty === Difficulty.Hard || difficulty === Difficulty.Impossible
+    );
+  }
+
+  /** Called every tick: attacks a strike's target the moment its bomb, or its MIRV's last warhead, lands. */
+  followUpStrikes(): void {
+    if (this.followsUpStrikes() && this.player.unitCount(UnitType.MIRV) > 0) {
+      this.trackMirvStrikes();
+    }
+    if (this.strikes.length === 0) return;
+    const pending: Strike[] = [];
+    for (const strike of this.strikes) {
+      strike.nuke ??= this.findStrikeNuke(strike.tile);
+      if (strike.nuke === null) {
+        if (this.game.ticks() - strike.tick <= STRIKE_SPAWN_TICKS) {
+          pending.push(strike);
+        }
+        continue;
+      }
+      if (strike.nuke.isActive()) {
+        pending.push(strike);
+        continue;
+      }
+      if (strike.nuke.type() === UnitType.MIRV) {
+        // A MIRV deletes itself when it splits into warheads
+        if (this.player.unitCount(UnitType.MIRVWarhead) > 0) {
+          pending.push(strike);
+          continue;
+        }
+      } else if (!strike.nuke.reachedTarget()) {
+        // Intercepted bombs leave the target's troops alone
+        continue;
+      }
+      if (strike.target.isAlive()) {
+        this.attackBehavior.strike(strike.target);
+      }
+    }
+    this.strikes = pending;
+  }
+
+  /** Our MIRVs at bordering players are strikes too: a MIRV leaves next to no troops to defend with. */
+  private trackMirvStrikes(): void {
+    for (const mirv of this.player.units(UnitType.MIRV)) {
+      if (this.strikes.some((s) => s.nuke === mirv)) continue;
+      const target = mirv.targetPlayer();
+      const tile = mirv.targetTile();
+      if (target === undefined || !target.isPlayer() || tile === undefined) {
+        continue;
+      }
+      if (this.player.isFriendly(target)) continue;
+      if (!this.player.sharesBorderWith(target)) continue;
+      this.strikes.push({ target, tile, tick: this.game.ticks(), nuke: mirv });
+    }
+  }
+
+  private findStrikeNuke(tile: TileRef): Unit | null {
+    for (const nuke of this.player.units(
+      UnitType.AtomBomb,
+      UnitType.HydrogenBomb,
+    )) {
+      if (
+        nuke.targetTile() === tile &&
+        !this.strikes.some((s) => s.nuke === nuke)
+      ) {
+        return nuke;
+      }
+    }
     return null;
+  }
+
+  private ourTroopsAttacking(target: Player): number {
+    let troops = 0;
+    for (const attack of this.player.outgoingAttacks()) {
+      if (attack.target() === target) troops += attack.troops();
+    }
+    return troops;
+  }
+
+  private *incomingNukeSenders(): Generator<Player> {
+    const nukes = this.game.units(UnitType.AtomBomb, UnitType.HydrogenBomb);
+    for (const nuke of nukes) {
+      const sender = nuke.owner();
+      if (this.player.isFriendly(sender)) continue;
+      if (this.isHarmlessTo(sender, this.player)) continue;
+      const targetTile = nuke.targetTile();
+      if (
+        targetTile !== undefined &&
+        this.game.owner(targetTile) === this.player
+      ) {
+        yield sender;
+      }
+    }
   }
 
   private isRichestNation(): boolean {
@@ -331,9 +695,7 @@ export class NationNukeBehavior {
       if (this.player.isFriendly(other)) continue;
       const tilesOwned = other.numTilesOwned();
       if (tilesOwned === 0) continue;
-      const structures = other.units(Structures.types);
-      let levelSum = 0;
-      for (const s of structures) levelSum += s.level();
+      const levelSum = structureLevels(other);
       // Skip players with too few structures regardless of density
       if (levelSum < MIN_LEVEL_SUM_FOR_HIGH_DENSITY_NUKE) continue;
       const density = levelSum / tilesOwned;
@@ -346,8 +708,7 @@ export class NationNukeBehavior {
   }
 
   private findFFACrownTarget(): Player | null {
-    const { difficulty, gameMode } = this.game.config().gameConfig();
-    if (gameMode !== GameMode.FFA) {
+    if (this.game.config().gameConfig().gameMode !== GameMode.FFA) {
       return null;
     }
 
@@ -360,18 +721,6 @@ export class NationNukeBehavior {
       .slice()
       .sort((a, b) => b.numTilesOwned() - a.numTilesOwned());
     const firstPlace = sortedByTiles[0];
-
-    // If we're the crown on Impossible difficulty, target 2nd place
-    if (
-      difficulty === Difficulty.Impossible &&
-      firstPlace === this.player &&
-      sortedByTiles.length >= 2
-    ) {
-      const secondPlace = sortedByTiles[1];
-      if (!this.player.isFriendly(secondPlace)) {
-        return secondPlace;
-      }
-    }
 
     // Don't target ourselves or allies
     if (firstPlace === this.player || this.player.isFriendly(firstPlace)) {
@@ -389,47 +738,55 @@ export class NationNukeBehavior {
       return firstPlace;
     }
 
-    // Below that, only a runaway leader that is far enough ahead of us.
-    // Its neighbors react first, everyone else once the gap is twice as big.
-    if (findRunawayLeader(this.game) !== firstPlace) {
-      return null;
-    }
-
-    let threshold: number;
-    switch (difficulty) {
-      case Difficulty.Easy:
-        return null; // Never notices a runaway leader
-      case Difficulty.Medium:
-        threshold = 0.3; // 30%
-        break;
-      case Difficulty.Hard:
-        threshold = 0.2; // 20%
-        break;
-      case Difficulty.Impossible:
-        threshold = 0.1; // 10%
-        break;
-      default:
-        assertNever(difficulty);
-    }
-    if (!this.player.sharesBorderWith(firstPlace)) {
-      threshold *= 2;
-    }
-
-    const myShare = this.player.numTilesOwned() / numTilesWithoutFallout;
-    if (firstPlaceShare - myShare > threshold) {
-      return firstPlace;
-    }
-
-    return null;
+    // Below that, only a runaway leader that is far enough ahead of us
+    return runawayLeaderToNuke(this.game, this.player) === firstPlace
+      ? firstPlace
+      : null;
   }
 
-  private findStrongestTeamTarget(): Player | null {
+  /** Medium and up: enemies attacking our team, biggest attack first, then the ones our teammates attack. */
+  private teamFightTargets(): Player[] {
+    const { difficulty, gameMode } = this.game.config().gameConfig();
+    if (gameMode !== GameMode.Team || difficulty === Difficulty.Easy) {
+      return [];
+    }
+    const teammates = this.game
+      .players()
+      .filter((p) => p !== this.player && this.player.isOnSameTeam(p));
+    const isEnemy = (p: Player | TerraNullius): p is Player =>
+      p.isPlayer() && p.type() !== PlayerType.Bot && !this.player.isFriendly(p);
+    const biggestFirst = (attacks: Attack[]) =>
+      attacks
+        .filter((a) => a.troops() > 0)
+        .sort((a, b) => b.troops() - a.troops());
+
+    // Us too: findIncomingAttackPlayer only gives our biggest attacker
+    const attackers = biggestFirst(
+      [this.player, ...teammates].flatMap((p) => p.incomingAttacks()),
+    ).map((a) => a.attacker());
+    const targets = biggestFirst(
+      teammates.flatMap((p) => p.outgoingAttacks()),
+    ).map((a) => a.target());
+    return [...attackers, ...targets].filter(isEnemy);
+  }
+
+  /** FFA: whether enemy's army is too small to be worth a nuke in its fight with friend. */
+  private isHarmlessTo(enemy: Player, friend: Player): boolean {
+    const { difficulty, gameMode } = this.game.config().gameConfig();
+    return (
+      gameMode !== GameMode.Team &&
+      army(enemy) < army(friend) * MIN_THREAT_RATIO[difficulty]
+    );
+  }
+
+  /** In Teams, players of the strongest other team: our pick, then the rest, the most built-up first. */
+  private *strongestTeamTargets(): Generator<Player> {
     if (this.game.config().gameConfig().gameMode !== GameMode.Team) {
-      return null;
+      return;
     }
 
     if (this.game.players().length <= 1) {
-      return null;
+      return;
     }
 
     const teamTiles = new Map<string, number>();
@@ -437,7 +794,8 @@ export class NationNukeBehavior {
 
     for (const p of this.game.players()) {
       const team = p.team();
-      if (team === null) continue;
+      // Tribes form a team of their own, often the biggest early on
+      if (team === null || p.type() === PlayerType.Bot) continue;
 
       teamTiles.set(team, (teamTiles.get(team) ?? 0) + p.numTilesOwned());
       let players = teamPlayers.get(team);
@@ -453,7 +811,7 @@ export class NationNukeBehavior {
     );
 
     if (sortedTeams.length === 0) {
-      return null;
+      return;
     }
 
     let strongestTeam = sortedTeams[0][0];
@@ -461,7 +819,7 @@ export class NationNukeBehavior {
       if (sortedTeams.length > 1) {
         strongestTeam = sortedTeams[1][0];
       } else {
-        return null;
+        return;
       }
     }
 
@@ -473,12 +831,26 @@ export class NationNukeBehavior {
     );
 
     if (validTargets.length === 0) {
-      return null;
+      return;
     }
 
-    if (this.random.chance(2)) {
+    const byLevels = validTargets
+      .map((p) => ({ p, levels: structureLevels(p) }))
+      .sort((a, b) => b.levels - a.levels);
+    // Hard & Impossible: one of the three players with the most structure levels
+    const mostStructures = byLevels
+      .filter(({ levels }) => levels > 0)
+      .slice(0, 3);
+    const { difficulty } = this.game.config().gameConfig();
+    if (
+      (difficulty === Difficulty.Hard ||
+        difficulty === Difficulty.Impossible) &&
+      mostStructures.length > 0
+    ) {
+      yield this.random.randElement(mostStructures).p;
+    } else if (this.random.chance(2)) {
       // Strongest player
-      return validTargets.reduce((prev, current) =>
+      yield validTargets.reduce((prev, current) =>
         this.game.config().maxTroops(prev) >
         this.game.config().maxTroops(current)
           ? prev
@@ -486,20 +858,35 @@ export class NationNukeBehavior {
       );
     } else {
       // Random player
-      return this.random.randElement(validTargets);
+      yield this.random.randElement(validTargets);
     }
+    for (const { p } of byLevels) yield p;
   }
 
-  // Simulate saving up for a MIRV
-  private getPerceivedNukeCost(type: UnitType): Gold {
+  // Each launch makes the next nuke of its type feel pricier, to save up for a MIRV and pace launches
+  private getPerceivedNukeCost(type: NukeType): Gold {
+    if (this.paysRealNukePrice()) {
+      return this.cost(type);
+    }
+    // Easy & Medium keep the price up for good, so only while a MIRV is worth saving for
+    if (
+      !this.forgetsNukePrices() &&
+      !isMirvWorthSavingFor(this.game, this.player)
+    ) {
+      return this.cost(type);
+    }
+    return this.inflatedNukeCost(type);
+  }
+
+  private paysRealNukePrice(): boolean {
     // If only 2 players left, use actual cost (no point saving for MIRV)
     if (this.game.players().length === 2) {
-      return this.cost(type);
+      return true;
     }
 
     // If MIRVs are disabled, return the actual cost
     if (this.game.config().isUnitDisabled(UnitType.MIRV)) {
-      return this.cost(type);
+      return true;
     }
 
     // Save up a limited amount in team games, synced with NationStructureBehavior
@@ -508,33 +895,83 @@ export class NationNukeBehavior {
       this.game.config().gameConfig().gameMode === GameMode.Team &&
       this.player.gold() > this.cost(UnitType.HydrogenBomb)
     ) {
-      return this.cost(type);
+      return true;
     }
 
     // Return the actual cost if we already have enough gold to buy both a MIRV and a hydro
-    if (
-      this.player.gold() >
-      this.cost(UnitType.MIRV) + this.cost(UnitType.HydrogenBomb)
-    ) {
-      return this.cost(type);
+    if (this.player.gold() > this.mirvSaveUpTarget()) {
+      return true;
     }
 
     // On Hard & Impossible, ignore perceived cost when under heavy attack
     // The nation is probably going to get destroyed soon, so go all-in on nukes
     const difficulty = this.game.config().gameConfig().difficulty;
-    if (
+    return (
       (difficulty === Difficulty.Hard ||
         difficulty === Difficulty.Impossible) &&
       this.isUnderHeavyAttack()
-    ) {
-      return this.cost(type);
-    }
+    );
+  }
 
-    if (type === UnitType.AtomBomb) {
-      return this.atomBombPerceivedCost;
-    } else {
-      return this.hydrogenBombPerceivedCost;
+  /** Hard & Impossible in FFA: the perceived price falls back to the real one within minutes of the last launch. */
+  private forgetsNukePrices(): boolean {
+    const { difficulty, gameMode } = this.game.config().gameConfig();
+    return (
+      (difficulty === Difficulty.Hard ||
+        difficulty === Difficulty.Impossible) &&
+      gameMode !== GameMode.Team
+    );
+  }
+
+  private inflatedNukeCost(type: NukeType): Gold {
+    const real = this.cost(type);
+    const [perceived, lastLaunch] =
+      type === UnitType.AtomBomb
+        ? [this.atomBombPerceivedCost, this.atomBombLastLaunch]
+        : [this.hydrogenBombPerceivedCost, this.hydrogenBombLastLaunch];
+    if (perceived <= real) return real;
+    if (!this.forgetsNukePrices()) return perceived;
+    const left =
+      lastLaunch === null
+        ? 0
+        : NUKE_PRICE_MEMORY_TICKS - (this.game.ticks() - lastLaunch);
+    if (left <= 0) return real;
+    return (
+      real +
+      ((perceived - real) * BigInt(left)) / BigInt(NUKE_PRICE_MEMORY_TICKS)
+    );
+  }
+
+  /** Hard & Impossible in FFA: whether they're holding gold back for a MIRV their income will soon reach. */
+  private isSavingForMirv(): boolean {
+    return (
+      this.forgetsNukePrices() &&
+      !this.paysRealNukePrice() &&
+      isSaveUpWithinReach(this.game, this.player, this.mirvSaveUpTarget()) &&
+      isMirvWorthSavingFor(this.game, this.player)
+    );
+  }
+
+  private mirvSaveUpTarget(): Gold {
+    return this.cost(UnitType.MIRV) + this.cost(UnitType.HydrogenBomb);
+  }
+
+  /** Whether the player is attacking us or has a bomb flying at our land. */
+  private isHittingUs(other: Player): boolean {
+    if (this.player.incomingAttacks().some((a) => a.attacker() === other)) {
+      return true;
     }
+    return other
+      .units([
+        UnitType.AtomBomb,
+        UnitType.HydrogenBomb,
+        UnitType.MIRV,
+        UnitType.MIRVWarhead,
+      ])
+      .some((nuke) => {
+        const tile = nuke.targetTile();
+        return tile !== undefined && this.game.owner(tile) === this.player;
+      });
   }
 
   private isUnderHeavyAttack(): boolean {
@@ -561,179 +998,25 @@ export class NationNukeBehavior {
     }
   }
 
-  /** Whether our inner blast would overlap the inner blast of any player's nuke in flight. */
-  private isNukeAlreadyLandingNear(tile: TileRef, nukeType: NukeType): boolean {
-    const config = this.game.config();
-    const ourInnerRadius = config.nukeMagnitudes(nukeType).inner;
-    const nukesInFlight = this.game.units(
-      UnitType.AtomBomb,
-      UnitType.HydrogenBomb,
-      UnitType.MIRVWarhead,
-    );
-    for (const nuke of nukesInFlight) {
-      const targetTile = nuke.targetTile();
-      if (targetTile === undefined) continue;
-      const sumRadius =
-        ourInnerRadius + config.nukeMagnitudes(nuke.type()).inner;
-      if (
-        this.game.euclideanDistSquared(tile, targetTile) <=
-        sumRadius * sumRadius
-      ) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  /**
-   * Grid-sampled share of the blast that hits enemy land. Inner radius tiles
-   * count double, as the outer ring is only partially destroyed.
-   */
-  private enemyLandBlastCoverage(center: TileRef, nukeType: NukeType): number {
-    const { inner, outer } = this.game.config().nukeMagnitudes(nukeType);
-    const step = Math.max(1, Math.floor(outer / 10));
-    const cx = this.game.x(center);
-    const cy = this.game.y(center);
-    let total = 0;
-    let enemyLand = 0;
-    for (let dy = -outer; dy <= outer; dy += step) {
-      for (let dx = -outer; dx <= outer; dx += step) {
-        const distSquared = dx * dx + dy * dy;
-        if (distSquared > outer * outer) continue;
-        const weight = distSquared <= inner * inner ? 2 : 1;
-        total += weight;
-        if (!this.game.isValidCoord(cx + dx, cy + dy)) continue;
-        // Water, fallout and unowned land have no player owner
-        const owner = this.game.owner(this.game.ref(cx + dx, cy + dy));
-        if (owner.isPlayer() && !this.player.isFriendly(owner, true)) {
-          enemyLand += weight;
-        }
-      }
-    }
-    return enemyLand / total;
-  }
-
-  /** Whether any tile in the blast belongs to us, a teammate or an ally (even AFK ones). */
-  private blastHitsFriendlyLand(center: TileRef, nukeType: NukeType): boolean {
-    const friendlyIds = new Set(
-      this.game
-        .players()
-        .filter((p) => this.player.isFriendly(p, true))
-        .map((p) => p.smallID()),
-    );
-    const outer = this.game.config().nukeMagnitudes(nukeType).outer;
-    const cx = this.game.x(center);
-    const cy = this.game.y(center);
-    for (let dy = -outer; dy <= outer; dy++) {
-      for (let dx = -outer; dx <= outer; dx++) {
-        if (dx * dx + dy * dy > outer * outer) continue;
-        if (!this.game.isValidCoord(cx + dx, cy + dy)) continue;
-        const ownerId = this.game.ownerID(this.game.ref(cx + dx, cy + dy));
-        if (friendlyIds.has(ownerId)) return true;
-      }
-    }
-    return false;
-  }
-
-  // mirroring NukeTrajectoryPreviewLayer.ts logic a bit
-  private isTrajectoryInterceptableBySam(
-    spawnTile: TileRef,
-    targetTile: TileRef,
-    excludedSamIds?: Set<number>,
-  ): boolean {
-    const speed = this.game.config().nukeSpeed(UnitType.AtomBomb);
-    const pathFinder = UniversalPathFinding.Parabola(this.game, {
-      increment: speed,
-      distanceBasedHeight: true, // Atom/Hydrogen bombs use distance-based height
-      directionUp: true, // AI nukes always go "up" for now
-    });
-
-    const trajectory = pathFinder.findPath(spawnTile, targetTile) ?? [];
-    if (trajectory.length === 0) {
-      return false;
-    }
-
-    const targetRangeSquared =
-      this.game.config().defaultNukeTargetableRange() ** 2;
-
-    let untargetableStart = -1;
-    let untargetableEnd = -1;
-    for (let i = 0; i < trajectory.length; i++) {
-      const tile = trajectory[i];
-      if (untargetableStart === -1) {
-        if (
-          this.game.euclideanDistSquared(tile, spawnTile) > targetRangeSquared
-        ) {
-          if (
-            this.game.euclideanDistSquared(tile, targetTile) <
-            targetRangeSquared
-          ) {
-            // Overlapping spawn & target range – no untargetable segment.
-            break;
-          } else {
-            untargetableStart = i;
-          }
-        }
-      } else if (
-        this.game.euclideanDistSquared(tile, targetTile) < targetRangeSquared
-      ) {
-        untargetableEnd = i;
-        break;
-      }
-    }
-
-    for (let i = 0; i < trajectory.length; i++) {
-      // Skip the mid-air untargetable portion
-      if (
-        untargetableStart !== -1 &&
-        untargetableEnd !== -1 &&
-        i === untargetableStart
-      ) {
-        i = untargetableEnd - 1;
-        continue;
-      }
-
-      const tile = trajectory[i];
-      const nearbySams = this.game.nearbyUnits(
-        tile,
-        this.game.config().maxSamRange(),
-        UnitType.SAMLauncher,
-      );
-
-      for (const sam of nearbySams) {
-        const owner = sam.unit.owner();
-        if (owner === this.player || this.player.isFriendly(owner)) {
-          continue;
-        }
-        // Skip SAMs we're intentionally overwhelming
-        if (excludedSamIds?.has(sam.unit.id())) {
-          continue;
-        }
-        const rangeSquared = this.game.config().samRange(sam.unit.level()) ** 2;
-        if (sam.distSquared <= rangeSquared) {
-          return true;
-        }
-      }
-    }
-
-    return false;
-  }
-
   private isValidNukeTile(t: TileRef, nukeTarget: Player | null): boolean {
     const difficulty = this.game.config().gameConfig().difficulty;
 
     const owner = this.game.owner(t);
     if (owner === nukeTarget) return true;
-    // On Hard & Impossible, allow TerraNullius (hit small islands) and other players unless they are teammates or allies (even AFK ones)
-    if (
-      (difficulty === Difficulty.Hard ||
-        difficulty === Difficulty.Impossible) &&
-      (!owner.isPlayer() || !this.player.isFriendly(owner, true))
-    ) {
-      return true;
+    switch (difficulty) {
+      // Only the target's land (=> nuke away from the border) to reduce nuke usage
+      case Difficulty.Easy:
+        return false;
+      // Also TerraNullius (hit small players) and tribes
+      case Difficulty.Medium:
+        return !owner.isPlayer() || owner.type() === PlayerType.Bot;
+      // Also other players' land, teammates' included, but not ours or allies'
+      case Difficulty.Hard:
+      case Difficulty.Impossible:
+        return !owner.isPlayer() || !sparesLandOf(this.player, owner);
+      default:
+        assertNever(difficulty);
     }
-    // On Easy & Medium, only allow tiles owned by the target player (=> nuke away from the border) to reduce nuke usage
-    return false;
   }
 
   private nukeTileScore(
@@ -787,22 +1070,16 @@ export class NationNukeBehavior {
       const hydroMagnitude = this.game
         .config()
         .nukeMagnitudes(UnitType.HydrogenBomb);
-      const nearbySams = this.game.nearbyUnits(
-        tile,
-        hydroMagnitude.outer,
-        UnitType.SAMLauncher,
-      );
+      const nearbySams = samsNear(this.game, tile, hydroMagnitude.outer);
 
       for (const sam of nearbySams) {
         const samLevel = sam.unit.level();
         if (samLevel >= 5) continue; // Can't outrange level 5+ SAMs
 
-        const samRange = this.game.config().samRange(samLevel);
-        const distToSam = Math.sqrt(
-          this.game.euclideanDistSquared(tile, sam.unit.tile()),
-        );
+        const samRange = samReach(this.game, sam.unit, nukeType);
+        const distToSam = Math.sqrt(sam.distSquared);
 
-        // Check if we can outrange this SAM
+        // Check if we can outrange this SAM, even once its owner upgrades it
         if (distToSam > samRange) {
           // Add significant value for destroying a SAM that we can outrange
           tileValue += 100_000 * samLevel;
@@ -844,15 +1121,17 @@ export class NationNukeBehavior {
   ) {
     const tick = this.game.ticks();
     this.recentlySentNukes.push([tick, tile, nukeType]);
+    const perceived = this.inflatedNukeCost(nukeType);
     if (nukeType === UnitType.AtomBomb) {
       this.atomBombsLaunched++;
       // Increase perceived cost by 50% each time to simulate saving up for a MIRV (higher than hydro to make atom bombs less attractive for the lategame)
-      this.atomBombPerceivedCost = (this.atomBombPerceivedCost * 150n) / 100n;
+      this.atomBombPerceivedCost = (perceived * 150n) / 100n;
+      this.atomBombLastLaunch = tick;
     } else if (nukeType === UnitType.HydrogenBomb) {
       this.hydrogenBombsLaunched++;
       // Increase perceived cost by 25% each time to simulate saving up for a MIRV
-      this.hydrogenBombPerceivedCost =
-        (this.hydrogenBombPerceivedCost * 125n) / 100n;
+      this.hydrogenBombPerceivedCost = (perceived * 125n) / 100n;
+      this.hydrogenBombLastLaunch = tick;
     }
     this.game.addExecution(
       new NukeExecution(nukeType, this.player, tile, null, -1, waitTicks),
@@ -860,13 +1139,13 @@ export class NationNukeBehavior {
     this.emojiBehavior.maybeSendEmoji(targetPlayer, EMOJI_NUKE);
   }
 
-  /**
-   * On Impossible difficulty, when no good nuke target is available (score <= 0),
-   * attempt to destroy enemy SAMs by overwhelming them with atom bombs.
-   * A SAM of level N can intercept N nukes before going on cooldown,
-   * so we need N+1 bombs to destroy it (accounting for all covering SAMs).
-   */
-  private maybeDestroyEnemySam(nukeTarget: Player): void {
+  // On Impossible, when no spot is worth a nuke, overwhelm one of the target's SAMs with atom bombs
+  private maybeDestroyEnemySam(
+    nukeTarget: Player,
+    incoming: IncomingNuke[],
+    budget: Gold,
+    fromFund: boolean,
+  ): void {
     if (this.game.config().isUnitDisabled(UnitType.AtomBomb)) {
       return;
     }
@@ -877,210 +1156,25 @@ export class NationNukeBehavior {
       return;
     }
 
-    const atomCost = this.cost(UnitType.AtomBomb);
-    const enemySams = nukeTarget.units(UnitType.SAMLauncher);
-    if (enemySams.length === 0) {
-      return;
-    }
-
-    const ourSilos = this.player
-      .units(UnitType.MissileSilo)
-      .filter((silo) => !silo.isUnderConstruction());
-    if (ourSilos.length === 0) {
-      return;
-    }
-
-    // Try each enemy SAM as a target, easiest (lowest level) first
-    const sortedSams = enemySams.slice().sort((a, b) => a.level() - b.level());
-    let needsMoreSilos = false;
-    // Track the first failed attempt so we can upgrade a silo that would
-    // actually have helped that plan (rather than an unrelated silo).
-    let failedTarget: {
-      targetTile: TileRef;
-      coveringSamIds: Set<number>;
-      totalBombs: number;
-    } | null = null;
-
-    for (const targetSam of sortedSams) {
-      const targetTile = targetSam.tile();
-
-      // Find all enemy SAMs whose range covers the target tile (they will all try to intercept)
-      const coveringSams = this.findEnemySamsCoveringTile(targetTile);
-      const coveringSamIds = new Set(coveringSams.map((s) => s.id()));
-
-      // Total interception capacity = sum of covering SAM levels
-      const totalInterceptions = coveringSams.reduce(
-        (sum, sam) => sum + sam.level(),
-        0,
-      );
-      const bombsNeeded = totalInterceptions + 1;
-
-      // NukeExecution always picks the closest non-cooldown silo by Manhattan
-      // distance to target (via nukeSpawn). Our planning must mirror that order.
-      // Silos with interceptable trajectories will still be picked first by
-      // NukeExecution — their bombs launch but get intercepted, "wasting" slots.
-      const nukeSpeed = this.game.config().nukeSpeed(UnitType.AtomBomb);
-      const allAvailableSilos: {
-        silo: Unit;
-        slots: number;
-        flightTicks: number;
-        interceptable: boolean;
-      }[] = [];
-      for (const silo of ourSilos) {
-        const availableSlots = silo.level() - silo.missileTimerQueue().length;
-        if (availableSlots <= 0) {
-          continue;
-        }
-        const interceptable = this.isTrajectoryInterceptableBySam(
-          silo.tile(),
-          targetTile,
-          coveringSamIds,
-        );
-        // Compute actual parabolic flight time in ticks
-        const pathFinder = UniversalPathFinding.Parabola(this.game, {
-          increment: nukeSpeed,
-          distanceBasedHeight: true,
-          directionUp: true,
-        });
-        const trajectory = pathFinder.findPath(silo.tile(), targetTile) ?? [];
-        if (trajectory.length === 0) continue;
-        allAvailableSilos.push({
-          silo,
-          slots: availableSlots,
-          flightTicks: trajectory.length,
-          interceptable,
-        });
-      }
-
-      // Sort by Manhattan distance to target (matching nukeSpawn's pick order)
-      allAvailableSilos.sort(
-        (a, b) =>
-          this.game.manhattanDist(a.silo.tile(), targetTile) -
-          this.game.manhattanDist(b.silo.tile(), targetTile),
-      );
-
-      // Flatten into a per-bomb launch sequence matching NukeExecution's order.
-      // Each silo contributes `slots` consecutive bombs before NukeExecution
-      // moves to the next silo.
-      const launchSequence: {
-        flightTicks: number;
-        interceptable: boolean;
-      }[] = [];
-      for (const entry of allAvailableSilos) {
-        for (let s = 0; s < entry.slots; s++) {
-          launchSequence.push({
-            flightTicks: entry.flightTicks,
-            interceptable: entry.interceptable,
-          });
-        }
-      }
-
-      // Use half the SAM cooldown as the max total arrival spread to be safe.
-      const samCooldown = this.game.config().SAMCooldown();
-      const maxTotalArrivalSpread = Math.floor(samCooldown / 2);
-
-      // Add extra bombs: 1 for every 5 to account for enemy building more SAMs
-      // while our bombs are in flight
-      const extraBombs = Math.floor(bombsNeeded / 5);
-      const totalBombs = bombsNeeded + extraBombs;
-
-      // Collect bombs from silos whose trajectory to the target is NOT blocked
-      // by enemy SAMs other than the covering SAMs we're trying to overwhelm.
-      const unblockedBombs: { index: number; flightTicks: number }[] = [];
-      for (let i = 0; i < launchSequence.length; i++) {
-        if (!launchSequence[i].interceptable) {
-          unblockedBombs.push({
-            index: i,
-            flightTicks: launchSequence[i].flightTicks,
-          });
-        }
-      }
-
-      if (unblockedBombs.length < totalBombs) {
-        failedTarget ??= { targetTile, coveringSamIds, totalBombs };
-        needsMoreSilos = true;
-        continue;
-      }
-
-      // Sort unblocked bombs by flight time to find a sliding window
-      // of maxTotalArrivalSpread that captures the most bombs.
-      const sortedByFlight = [...unblockedBombs].sort(
-        (a, b) => a.flightTicks - b.flightTicks,
-      );
-
-      let bestWindowStart = 0;
-      let bestWindowCount = 0;
-      for (let start = 0; start < sortedByFlight.length; start++) {
-        let end = start;
-        while (
-          end < sortedByFlight.length &&
-          sortedByFlight[end].flightTicks - sortedByFlight[start].flightTicks <=
-            maxTotalArrivalSpread
-        ) {
-          end++;
-        }
-        if (end - start > bestWindowCount) {
-          bestWindowCount = end - start;
-          bestWindowStart = start;
-        }
-      }
-
-      if (bestWindowCount < totalBombs) {
-        failedTarget ??= { targetTile, coveringSamIds, totalBombs };
-        needsMoreSilos = true;
-        continue;
-      }
-
-      // From the window, pick totalBombs with the lowest launch-sequence
-      // indices to minimise how many bombs we need to fire (minimise gold cost).
-      const windowBombs = sortedByFlight.slice(
-        bestWindowStart,
-        bestWindowStart + bestWindowCount,
-      );
-      const windowByIndex = [...windowBombs].sort((a, b) => a.index - b.index);
-      const selected = windowByIndex.slice(0, totalBombs);
-      const selectedSet = new Set(selected.map((b) => b.index));
-      const lastSelectedIndex = selected[selected.length - 1].index;
-      const bombsToFire = lastSelectedIndex + 1;
-
-      // Compute per-bomb waitTicks so all selected bombs arrive in the window.
-      // Target: spread arrivals evenly, anchored at the earliest flight time
-      // in the selected set.
-      const selectedFlightMin = Math.min(...selected.map((b) => b.flightTicks));
-      const staggerInterval = Math.max(
-        1,
-        Math.floor(maxTotalArrivalSpread / totalBombs),
-      );
-      let selectedIdx = 0;
-      const waitTicksPerBomb: number[] = [];
-      for (let i = 0; i < bombsToFire; i++) {
-        if (selectedSet.has(i)) {
-          const targetArrival =
-            selectedFlightMin + selectedIdx * staggerInterval;
-          waitTicksPerBomb.push(
-            Math.max(0, targetArrival - launchSequence[i].flightTicks),
-          );
-          selectedIdx++;
-        } else {
-          // Wasted bomb (interceptable or out-of-window) — launch immediately
-          waitTicksPerBomb.push(0);
-        }
-      }
-
-      // Check gold for all fired bombs (including wasted ones)
-      const totalCost = atomCost * BigInt(bombsToFire);
-      if (this.player.gold() < totalCost) {
-        continue;
-      }
-
-      // Fire the salvo — NukeExecution will pick silos in the same
-      // Manhattan distance order we planned.
-      for (let i = 0; i < bombsToFire; i++) {
+    const { salvo, failed } = planSamSalvo(
+      this.game,
+      this.player,
+      nukeTarget,
+      incoming,
+      budget,
+    );
+    if (salvo !== null) {
+      for (const waitTicks of salvo.waitTicks) {
         this.sendNuke(
-          targetTile,
+          salvo.targetTile,
           UnitType.AtomBomb,
           nukeTarget,
-          waitTicksPerBomb[i],
+          waitTicks,
+        );
+      }
+      if (fromFund) {
+        this.nukeFund?.spendNukeFund(
+          this.cost(UnitType.AtomBomb) * BigInt(salvo.waitTicks.length),
         );
       }
       return;
@@ -1088,106 +1182,59 @@ export class NationNukeBehavior {
 
     // Couldn't destroy any SAM — upgrade silos only if capacity was the bottleneck.
     // If we only lack gold, don't waste it upgrading silos — just wait and save.
-    if (needsMoreSilos && failedTarget !== null) {
-      this.maybeUpgradeHelpfulSilo(failedTarget);
-    }
-  }
-
-  /**
-   * Find all enemy SAMs whose range covers a given tile.
-   */
-  private findEnemySamsCoveringTile(tile: TileRef): Unit[] {
-    const nearbySams = this.game.nearbyUnits(
-      tile,
-      this.game.config().maxSamRange(),
-      UnitType.SAMLauncher,
-    );
-
-    const result: Unit[] = [];
-    for (const sam of nearbySams) {
-      const owner = sam.unit.owner();
-      if (owner === this.player || this.player.isFriendly(owner)) {
-        continue;
-      }
-      const range = this.game.config().samRange(sam.unit.level());
-      if (sam.distSquared <= range * range) {
-        result.push(sam.unit);
-      }
-    }
-    return result;
-  }
-
-  /**
-   * Upgrade a missile silo that would actually have helped the failed
-   * overwhelm attempt: trajectory to the failed target is not blocked by
-   * non-covering enemy SAMs, and the silo is below the upgrade cap. Among
-   * those, picks the one best protected by our own SAMs.
-   */
-  private maybeUpgradeHelpfulSilo(failedTarget: {
-    targetTile: TileRef;
-    coveringSamIds: Set<number>;
-    totalBombs: number;
-  }): void {
-    const silos = this.player.units(UnitType.MissileSilo);
-    if (silos.length === 0) return;
-
-    // First pass: find silos with an unblocked trajectory to the failed
-    // target. Only these contribute slots to the overwhelm plan.
-    // "Unblocked" means not interceptable by non-covering enemy SAMs.
-    const unblockedSilos: Unit[] = [];
-    for (const silo of silos) {
-      if (
-        !this.isTrajectoryInterceptableBySam(
-          silo.tile(),
-          failedTarget.targetTile,
-          failedTarget.coveringSamIds,
-        )
-      ) {
-        unblockedSilos.push(silo);
-      }
-    }
-    if (unblockedSilos.length === 0) return;
-
-    // Bail out if the target is unreachable even at max silo level —
-    // crazy amounts of covering SAMs, upgrading is wasted gold.
-    const maxAchievableSlots =
-      unblockedSilos.length * MAX_NATION_SILO_UPGRADE_LEVEL;
-    if (maxAchievableSlots < failedTarget.totalBombs) return;
-
-    const ourSams = this.player.units(UnitType.SAMLauncher);
-    let bestSilo: Unit | null = null;
-    let bestProtection = -1;
-
-    for (const silo of unblockedSilos) {
-      if (silo.level() >= MAX_NATION_SILO_UPGRADE_LEVEL) continue;
-      if (!this.player.canUpgradeUnit(silo)) continue;
-
-      let protection = 0;
-      for (const sam of ourSams) {
-        const range = this.game.config().samRange(sam.level());
-        const distSquared = this.game.euclideanDistSquared(
-          silo.tile(),
-          sam.tile(),
-        );
-        if (distSquared <= range * range) {
-          protection += sam.level();
-        }
-      }
-
-      if (protection > bestProtection) {
-        bestProtection = protection;
-        bestSilo = silo;
-      }
-    }
-
-    if (bestSilo !== null) {
+    const silo =
+      failed === null
+        ? null
+        : siloToUpgradeForSalvo(this.game, this.player, failed);
+    const upgradeCost = this.cost(UnitType.MissileSilo);
+    if (silo !== null && budget >= upgradeCost) {
       this.game.addExecution(
-        new UpgradeStructureExecution(this.player, bestSilo.id()),
+        new UpgradeStructureExecution(this.player, silo.id()),
       );
+      if (fromFund) this.nukeFund?.spendNukeFund(upgradeCost);
     }
   }
 
   private cost(type: UnitType): Gold {
     return this.game.unitInfo(type).cost(this.game, this.player);
   }
+}
+
+/** Atom bombs' worth of incoming nukes on each player's land from players who aren't its friends. */
+function incomingNukeLoads(
+  game: Game,
+  incoming: IncomingNuke[],
+): Map<Player, number> {
+  const loads = new Map<Player, number>();
+  for (const nuke of incoming) {
+    const owner = game.owner(nuke.tile);
+    if (!owner.isPlayer() || owner.isFriendly(nuke.owner, true)) continue;
+    loads.set(owner, (loads.get(owner) ?? 0) + nukeLoad(nuke.type));
+  }
+  return loads;
+}
+
+/** How many atom bombs a nuke counts as; a MIRV alone saturates its target. */
+function nukeLoad(type: UnitType): number {
+  switch (type) {
+    case UnitType.HydrogenBomb:
+      return 2;
+    case UnitType.MIRV:
+      return TEAM_NUKE_SATURATION;
+    default:
+      return 1;
+  }
+}
+
+/** Troops at home plus those in the player's attacks, which a nuke on its land kills too. */
+function army(player: Player): number {
+  let troops = player.troops();
+  for (const attack of player.outgoingAttacks()) troops += attack.troops();
+  return troops;
+}
+
+function structureLevels(player: Player): number {
+  let levels = 0;
+  for (const s of player.units(Structures.types)) levels += s.level();
+  return levels;
 }

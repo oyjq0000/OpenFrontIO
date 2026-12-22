@@ -21,7 +21,13 @@ import "./components/GraphicsAdvancedSettings";
 import type { GraphicsAdvancedSettings } from "./components/GraphicsAdvancedSettings";
 import "./components/GraphicsPresetSelector";
 import "./components/GraphicsPresetTools";
+import { hudOpacitySetting } from "./components/ui/HudOpacitySetting";
+import {
+  hudScaleSetting,
+  notificationScaleSetting,
+} from "./components/ui/HudScaleSetting";
 import { modalHeader } from "./components/ui/ModalHeader";
+import { reduceMotionSetting } from "./components/ui/ReduceMotionSetting";
 import {
   desktopDisplay,
   DISPLAY_SETTLE_TIMEOUT_MS,
@@ -1625,6 +1631,10 @@ export class UserSettingModal extends BaseModal {
    */
   private renderGraphicsSettings() {
     return html`
+      ${reduceMotionSetting(this.userSettings)}
+      ${hudOpacitySetting(this.userSettings)}
+      ${hudScaleSetting(this.userSettings)}
+      ${notificationScaleSetting(this.userSettings)}
       <!-- 🎨 Graphics preset -->
       <div
         class="flex flex-col w-full p-4 bg-white/5 border border-white/10 rounded-xl hover:bg-white/10 transition-all gap-3"

@@ -262,6 +262,8 @@ const OVERTIME_DEFAULTS = {
   dropPercentPerMinute: 2,
 };
 
+export const CHEAPEST_TROOP_RATIO = 0.6;
+export const MIRV_BASE_COST = 25_000_000n;
 export class Config {
   private unitInfoCache = new Map<UnitType, UnitInfo>();
   constructor(
@@ -469,9 +471,8 @@ export class Config {
   }
 
   trainSpawnRate(numPlayerFactories: number, numTrainUnits: number): number {
-    // hyperbolic decay, midpoint at 10 factories
-    // expected number of trains = numPlayerFactories  / trainSpawnRate(numPlayerFactories)
-    const rate = (numPlayerFactories + 10) * 15;
+    // Hyperbolic decay with the midpoint at 20 levels, retaining the one-level rate.
+    const rate = ((numPlayerFactories + 20) * 165) / 21;
     return Math.max(1, Math.floor(rate / this.trainSaturation(numTrainUnits)));
   }
 
@@ -621,7 +622,9 @@ export class Config {
             ) {
               return 0n;
             }
-            return 25_000_000n + game.stats().numMirvsLaunched() * 15_000_000n;
+            return (
+              MIRV_BASE_COST + game.stats().numMirvsLaunched() * 15_000_000n
+            );
           },
         };
         break;
@@ -951,7 +954,7 @@ export class Config {
     const attackerTroopLoss =
       mag *
       traitorLossMod *
-      within(troopRatio, 0.6, 2) *
+      within(troopRatio, CHEAPEST_TROOP_RATIO, 2) *
       (ATTACKER_LOSS_BASE * largeAttackerBonus * largeDefenderBonus +
         ATTACKER_LOSS_PER_DENSITY * defenderTroopLoss);
 
@@ -1029,16 +1032,25 @@ export class Config {
   }
 
   maxTroops(player: Player | PlayerView): number {
+    return this.troopCap(player, true);
+  }
+
+  maxTroopsWithoutCities(player: Player | PlayerView): number {
+    return this.troopCap(player, false);
+  }
+
+  private troopCap(player: Player | PlayerView, withCities: boolean): number {
     const maxTroops =
       player.type() === PlayerType.Human && this.hasInfiniteTroopsFor(player)
         ? 1_000_000_000
         : 2 * (pow(player.numTilesOwned(), 0.6) * 1000 + 50000) +
-          player
-            .units(UnitType.City)
-            .filter((u) => !u.isUnderConstruction())
-            .map((city) => city.level())
-            .reduce((a, b) => a + b, 0) *
-            this.cityTroopIncrease();
+          (withCities
+            ? player
+                .units(UnitType.City)
+                .filter((u) => !u.isUnderConstruction())
+                .map((city) => city.level())
+                .reduce((a, b) => a + b, 0) * this.cityTroopIncrease()
+            : 0);
 
     // Passive tutorial rivals must remain beatable while they only expand.
     if (this._gameConfig.tutorial && player.type() !== PlayerType.Human) {

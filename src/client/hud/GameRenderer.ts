@@ -361,6 +361,7 @@ export function createRenderer(
     gameLeftSidebar,
     unitDisplay,
     gameRightSidebar,
+    new BottomHudTop(),
     controlPanel,
     playerInfo,
     winModal,
@@ -395,16 +396,24 @@ export class GameRenderer {
     private performanceOverlay: PerformanceOverlay,
   ) {}
 
+  private readonly releases: (() => void)[] = [];
+  dispose() {
+    for (const release of this.releases.splice(0).reverse()) release();
+  }
+
   initialize() {
     loadAllSprites().catch((err) =>
       console.error("Failed to preload sprites:", err),
     );
 
-    this.layers.forEach((l) => l.init?.());
+    for (const layer of this.layers) {
+      const release = layer.init?.();
+      if (typeof release === "function") this.releases.push(release);
+    }
 
-    window.addEventListener("resize", () =>
-      this.transformHandler.updateCanvasBoundingRect(),
-    );
+    const resize = () => this.transformHandler.updateCanvasBoundingRect();
+    window.addEventListener("resize", resize);
+    this.releases.push(() => window.removeEventListener("resize", resize));
 
     //show whole map on startup
     this.transformHandler.centerAll(0.9);
@@ -448,3 +457,5 @@ export class GameRenderer {
     }
   }
 }
+
+import { BottomHudTop } from "./BottomHudTop";

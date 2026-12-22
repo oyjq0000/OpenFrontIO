@@ -1,4 +1,10 @@
 @import "tailwindcss";
+@import "./styles/hud/tokens.css";
+@import "./styles/hud/utilities.css";
+@import "./styles/realm-home.css";
+@custom-variant motion-reduce (&:where(.reduce-motion, .reduce-motion *));
+@custom-variant motion-safe (&:where(:not(.reduce-motion, .reduce-motion *)));
+@custom-variant side-bar (@media (width < 64rem) and (orientation: portrait));
 
 @custom-variant dark (&:where(.dark, .dark *));
 @custom-variant hover (&:hover);

@@ -1,28 +1,26 @@
 import {
   Difficulty,
-  Execution,
-  Game,
   GameMode,
   Nation,
-  Player,
   PlayerID,
   PlayerType,
   Relation,
   TerrainType,
   UnitType,
-} from "../game/Game";
-import { TileRef } from "../game/GameMap";
-import { PseudoRandom } from "../PseudoRandom";
-import { GameID } from "../Schemas";
-import { assertNever, simpleHash } from "../Util";
+} from "src/core/game/Game";
+import { TileRef } from "src/core/game/GameMap";
+import { PseudoRandom } from "src/core/PseudoRandom";
+import { GameID } from "src/core/Schemas";
+import { assertNever, simpleHash } from "src/core/Util";
+import { Execution, Game, Player } from "../game/Game";
 import { NationAllianceBehavior } from "./nation/NationAllianceBehavior";
+import { NationAttackBehavior } from "./nation/NationAttackBehavior";
 import { NationEmojiBehavior } from "./nation/NationEmojiBehavior";
 import { NationMIRVBehavior } from "./nation/NationMIRVBehavior";
 import { NationNukeBehavior } from "./nation/NationNukeBehavior";
 import { NationStructureBehavior } from "./nation/NationStructureBehavior";
 import { NationWarshipBehavior } from "./nation/NationWarshipBehavior";
 import { SpawnExecution } from "./SpawnExecution";
-import { AiAttackBehavior } from "./utils/AiAttackBehavior";
 
 export class NationExecution implements Execution {
   private active = true;
@@ -31,7 +29,7 @@ export class NationExecution implements Execution {
   private spawnExecAdded = false;
   private emojiBehavior!: NationEmojiBehavior;
   private mirvBehavior!: NationMIRVBehavior;
-  private attackBehavior!: AiAttackBehavior;
+  private attackBehavior!: NationAttackBehavior;
   private allianceBehavior!: NationAllianceBehavior;
   private warshipBehavior!: NationWarshipBehavior;
   private nukeBehavior!: NationNukeBehavior;
@@ -45,7 +43,7 @@ export class NationExecution implements Execution {
   private reserveRatio: number;
   private expandRatio: number;
 
-  private readonly embargoMalusApplied = new Set<PlayerID>();
+  private embargoMalusApplied = new Set<PlayerID>();
 
   constructor(
     private gameID: GameID,
@@ -57,6 +55,28 @@ export class NationExecution implements Execution {
     this.triggerRatio = this.random.nextInt(50, 60) / 100;
     this.reserveRatio = this.random.nextInt(30, 40) / 100;
     this.expandRatio = this.random.nextInt(10, 20) / 100;
+  }
+
+  playerID(): string {
+    return this.nation.playerInfo.id;
+  }
+
+  isInitialized(): boolean {
+    return this.mg !== undefined;
+  }
+
+  refreshDifficulty(): void {
+    if (!this.mg) return;
+    this.attackRate = this.getAttackRate();
+    this.attackTick = this.random.nextInt(0, this.attackRate);
+  }
+
+  currentAttackRate(): number {
+    return this.attackRate;
+  }
+
+  currentAttackTick(): number {
+    return this.attackTick;
   }
 
   init(mg: Game) {
@@ -179,7 +199,7 @@ export class NationExecution implements Execution {
       return;
     }
 
-    // The scripted nation only expands into free land, never attacks.
+    // Realmspan's six-step tutorial still has a passive opponent.
     if (this.mg.config().gameConfig().tutorial) {
       if (ticks % this.attackRate === this.attackTick) {
         this.attackBehavior.expandIntoFreeLand();
@@ -188,6 +208,9 @@ export class NationExecution implements Execution {
     }
 
     this.attackBehavior.followUpLandings();
+    this.attackBehavior.strikeIdleSpawn();
+    this.nukeBehavior.followUpStrikes();
+    this.structureBehavior.upgradeSamsAgainstHydros();
 
     if (ticks % this.attackRate !== this.attackTick) {
       // Call handleStructures twice between regular attack ticks (at 1/3 and 2/3 of the interval)
@@ -228,6 +251,11 @@ export class NationExecution implements Execution {
       this.mg,
       this.player,
     );
+    this.structureBehavior = new NationStructureBehavior(
+      this.random,
+      this.mg,
+      this.player,
+    );
     this.mirvBehavior = new NationMIRVBehavior(
       this.random,
       this.mg,
@@ -245,8 +273,9 @@ export class NationExecution implements Execution {
       this.mg,
       this.player,
       this.emojiBehavior,
+      this.structureBehavior,
     );
-    this.attackBehavior = new AiAttackBehavior(
+    this.attackBehavior = new NationAttackBehavior(
       this.random,
       this.mg,
       this.player,
@@ -263,11 +292,7 @@ export class NationExecution implements Execution {
       this.player,
       this.attackBehavior,
       this.emojiBehavior,
-    );
-    this.structureBehavior = new NationStructureBehavior(
-      this.random,
-      this.mg,
-      this.player,
+      this.structureBehavior,
     );
     this.behaviorsInitialized = true;
   }
@@ -311,13 +336,13 @@ export class NationExecution implements Execution {
     others.forEach((other: Player) => {
       const embargoMalus = -20;
       if (
-        other.hasEmbargoAgainst(player) &&
+        other.hasManualEmbargoAgainst(player) &&
         !this.embargoMalusApplied.has(other.id())
       ) {
         player.updateRelation(other, embargoMalus);
         this.embargoMalusApplied.add(other.id());
       } else if (
-        !other.hasEmbargoAgainst(player) &&
+        !other.hasManualEmbargoAgainst(player) &&
         this.embargoMalusApplied.has(other.id())
       ) {
         player.updateRelation(other, -embargoMalus);
@@ -337,7 +362,7 @@ export class NationExecution implements Execution {
 
     others.forEach((other: Player) => {
       // In team games on higher difficulties, refuse to trade with anyone
-      // not on this nation's team (mirrors the "stop trading with all" button).
+      // not on this nation's team.
       if (
         teamGame &&
         isHigherDifficulty &&

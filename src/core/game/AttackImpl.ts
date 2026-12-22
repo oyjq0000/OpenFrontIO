@@ -74,6 +74,9 @@ export class AttackImpl implements Attack {
     return this._retreated;
   }
 
+  borderTiles(): ReadonlySet<TileRef> {
+    return this._border;
+  }
   borderSize(): number {
     return this._borderSize;
   }

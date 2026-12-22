@@ -53,6 +53,7 @@ export class DonateTroopsExecution implements Execution {
 
   tick(ticks: number): void {
     if (this.troops === null) throw new Error("not initialized");
+    this.troops = Math.floor(Math.min(this.troops, this.sender.troops()));
 
     const minTroops = this.getMinTroopsForRelationUpdate();
 

@@ -8,6 +8,7 @@ export class UpgradeStructureExecution implements Execution {
     private player: Player,
     private unitId: number,
     private amount: number = 1,
+    private allOrNothing = false,
   ) {}
 
   init(mg: Game, ticks: number): void {
@@ -22,6 +23,15 @@ export class UpgradeStructureExecution implements Execution {
       return;
     }
 
+    if (this.allOrNothing) {
+      // Each level costs what the next would after the ones before it
+      const cost = mg.unitInfo(this.structure.type()).cost;
+      let total = 0n;
+      for (let i = 0; i < this.amount; i++) {
+        total += cost(mg, this.player, i);
+        if (total > this.player.gold()) return;
+      }
+    }
     for (let i = 0; i < this.amount; i++) {
       if (!this.player.canUpgradeUnit(this.structure)) {
         if (i === 0) {

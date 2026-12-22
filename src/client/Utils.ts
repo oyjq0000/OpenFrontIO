@@ -1000,3 +1000,113 @@ export function homeHref(): string {
     window.location.host,
   );
 }
+
+import type { KeyboardLayoutMap } from "./KeyboardLayout";
+export type KeybindEntry =
+  | {
+      key?: string;
+      value?: string | string[];
+    }
+  | string;
+
+function getKeybindShiftPrefix(): string {
+  const shiftPrefix = translateText("user_setting.keybind_shift_prefix");
+  return shiftPrefix === "user_setting.keybind_shift_prefix"
+    ? "Shift+"
+    : shiftPrefix;
+}
+
+// Symbols for the keys whose names are too long for a build button, by
+// lower-cased name: a Shift bind saves its key upper-cased (Shift+ARROWUP).
+const COMPACT_KEYS: Record<string, string> = {
+  " ": "␣",
+  space: "␣",
+  arrowup: "↑",
+  arrowdown: "↓",
+  arrowleft: "←",
+  arrowright: "→",
+  enter: "↵",
+  backspace: "⌫",
+  tab: "⇥",
+};
+
+/**
+ * A key label short enough for a small button: "Shift+1" becomes "⇧1" and
+ * the arrows, Space, Enter, Backspace and Tab their symbols. Other labels are
+ * only upper-cased. Shift is read in the player's language and in English,
+ * since a Shift bind's saved key always starts with "Shift+".
+ */
+export function compactKeyLabel(label: string): string {
+  const prefix = [getKeybindShiftPrefix(), "Shift+"].find(
+    (p) => label.startsWith(p) && label.length > p.length,
+  );
+  const key = prefix ? label.slice(prefix.length) : label;
+  return (
+    (prefix ? "⇧" : "") + (COMPACT_KEYS[key.toLowerCase()] ?? key.toUpperCase())
+  );
+}
+
+/**
+ * Resolve a saved physical key code into the character shown for the user's
+ * active keyboard layout. Number-row actions intentionally keep numeric labels:
+ * layout maps contain unshifted symbols for those physical keys on AZERTY.
+ */
+export function resolveKeybindLabel(
+  entry: KeybindEntry | undefined,
+  defaultCode: string,
+  layoutMap: KeyboardLayoutMap | null,
+): string {
+  const savedValue = typeof entry === "string" ? entry : entry?.value;
+  if (savedValue === "Null") return "";
+
+  const hasValidSavedValue =
+    typeof savedValue === "string" ||
+    (Array.isArray(savedValue) && typeof savedValue[0] === "string");
+  const valueCode =
+    typeof savedValue === "string"
+      ? savedValue
+      : Array.isArray(savedValue) && typeof savedValue[0] === "string"
+        ? savedValue[0]
+        : defaultCode;
+  const savedKey =
+    typeof entry === "object" && typeof entry?.key === "string"
+      ? entry.key
+      : "";
+
+  let isShift = false;
+  let codeToResolve = valueCode;
+  if (valueCode.startsWith("Shift+")) {
+    isShift = true;
+    codeToResolve = valueCode.slice(6);
+  }
+
+  if (
+    layoutMap &&
+    layoutMap.has(codeToResolve) &&
+    !codeToResolve.startsWith("Digit") &&
+    !codeToResolve.startsWith("Numpad")
+  ) {
+    const char = layoutMap.get(codeToResolve)!.toUpperCase();
+    return isShift ? `${getKeybindShiftPrefix()}${char}` : char;
+  }
+
+  // Resolve number-row codes before the saved-key fallback: on AZERTY, the
+  // stored character for Digit2 can be "é", but the bound action is Digit2.
+  if (/^Digit\d$/.test(codeToResolve)) {
+    return formatKeyForDisplay(valueCode);
+  }
+
+  if (savedKey && hasValidSavedValue) {
+    return savedKey;
+  }
+
+  return formatKeyForDisplay(valueCode);
+}
+
+export const getCurrentLanguage = () =>
+  getCachedLangSelector()?.currentLang ?? "en";
+export const hasOwnTranslation = (key: string) =>
+  Object.prototype.hasOwnProperty.call(
+    getCachedLangSelector()?.translations ?? {},
+    key,
+  );

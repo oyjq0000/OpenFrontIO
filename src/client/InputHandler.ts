@@ -105,7 +105,15 @@ export class ToggleStructureEvent implements GameEvent {
   ) {}
 }
 
-export class ConfirmGhostStructureEvent implements GameEvent {}
+export class ConfirmGhostStructureEvent implements GameEvent {
+  /**
+   * Drops the ghost afterwards whether it built or not, instead of keeping
+   * it when it can't build there or when it's a nuke kept for another launch.
+   */
+  constructor(public readonly endsPlacement = false) {}
+}
+export class TouchGhostPlacementSelectEvent implements GameEvent {}
+export class TouchGhostPlacementMoveEvent extends MouseMoveEvent {}
 
 export class SwapRocketDirectionEvent implements GameEvent {
   constructor(public readonly rocketDirectionUp: boolean) {}
@@ -1147,7 +1155,12 @@ export class InputHandler {
     this.eventBus.emit(new ContextMenuEvent(event.clientX, event.clientY));
   }
 
-  private setGhostStructure(ghostStructure: PlayerBuildableUnitType | null) {
+  public setGhostStructure(
+    ghostStructure: PlayerBuildableUnitType | null,
+    source: "GUIclick" | "hotkey" = "hotkey",
+  ) {
+    if (source === "GUIclick" && this.uiState.ghostStructure !== ghostStructure)
+      this.eventBus.emit(new CloseViewEvent());
     if (
       this.uiState.ghostStructure === ghostStructure &&
       ghostStructure !== null
@@ -1351,5 +1364,38 @@ export class InputHandler {
     this.activeKeys.clear();
     this.keybindAndEvent = [];
     this.keybinds = {};
+  }
+}
+
+export const FORWARDED_CLICK = "forwardedFromRadialOverlay";
+/** Marks a click forwarded by the radial overlay that originated from touch. */
+export const FORWARDED_TOUCH_CLICK = "forwardedTouchFromRadialOverlay";
+
+export function isForwardedClick(event: Event): boolean {
+  return (
+    (event as unknown as Record<string, unknown>)[FORWARDED_CLICK] === true
+  );
+}
+
+export function isForwardedTouchClick(event: Event): boolean {
+  return (
+    (event as unknown as Record<string, unknown>)[FORWARDED_TOUCH_CLICK] ===
+    true
+  );
+}
+
+export function highlightTypesForUnit(
+  unitType: PlayerBuildableUnitType,
+): PlayerBuildableUnitType[] {
+  switch (unitType) {
+    case UnitType.AtomBomb:
+    case UnitType.HydrogenBomb:
+      return [UnitType.MissileSilo, UnitType.SAMLauncher];
+    case UnitType.Warship:
+      return [UnitType.Port];
+    case UnitType.MIRV:
+      return [UnitType.MissileSilo];
+    default:
+      return [unitType];
   }
 }

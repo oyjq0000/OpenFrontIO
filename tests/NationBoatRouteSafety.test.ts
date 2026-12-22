@@ -1,9 +1,9 @@
 import { ConstructionExecution } from "../src/core/execution/ConstructionExecution";
 import { NationAllianceBehavior } from "../src/core/execution/nation/NationAllianceBehavior";
+import { NationAttackBehavior } from "../src/core/execution/nation/NationAttackBehavior";
 import { NationEmojiBehavior } from "../src/core/execution/nation/NationEmojiBehavior";
 import { NationWarshipBehavior } from "../src/core/execution/nation/NationWarshipBehavior";
 import { TransportShipExecution } from "../src/core/execution/TransportShipExecution";
-import { AiAttackBehavior } from "../src/core/execution/utils/AiAttackBehavior";
 import {
   Difficulty,
   Game,
@@ -38,7 +38,7 @@ describe("Nation boats and hostile warships", () => {
     const emoji = new NationEmojiBehavior(random, game, nation);
     const alliance = new NationAllianceBehavior(random, game, nation, emoji);
     const warships = new NationWarshipBehavior(random, game, nation, emoji);
-    const behavior = new AiAttackBehavior(
+    const behavior = new NationAttackBehavior(
       random,
       game,
       nation,
@@ -312,7 +312,7 @@ describe("Nation boat routes on open water", () => {
     enemy.setTroops(10_000);
     const random = new PseudoRandom(42);
     const emoji = new NationEmojiBehavior(random, game, nation);
-    const behavior = new AiAttackBehavior(
+    const behavior = new NationAttackBehavior(
       random,
       game,
       nation,
@@ -429,7 +429,7 @@ describe("Nation island search", () => {
     }
     const random = new PseudoRandom(42);
     const emoji = new NationEmojiBehavior(random, game, nation);
-    const behavior = new AiAttackBehavior(
+    const behavior = new NationAttackBehavior(
       random,
       game,
       nation,

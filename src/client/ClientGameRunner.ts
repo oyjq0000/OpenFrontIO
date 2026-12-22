@@ -868,6 +868,7 @@ async function createClientGame(
     // their WebGL context limit. Idempotent: stop() may be called more than once.
     let rendererDisposed = false;
     const disposeRenderer = (): void => {
+      gameRenderer.dispose();
       if (rendererDisposed) return;
       rendererDisposed = true;
       stopFrameLoop();
@@ -880,12 +881,23 @@ async function createClientGame(
       `creating private game got difficulty: ${lobbyConfig.gameStartInfo.config.difficulty}`,
     );
 
+    const inputHandler = new InputHandler(
+      gameView,
+      gameRenderer.uiState,
+      inputOverlay,
+      eventBus,
+    );
+    const unitDisplay = document.querySelector("unit-display");
+    if (unitDisplay)
+      (
+        unitDisplay as import("./hud/layers/UnitDisplay").UnitDisplay
+      ).inputHandler = inputHandler;
     return new ClientGameRunner(
       lobbyConfig,
       clientID,
       eventBus,
       gameRenderer,
-      new InputHandler(gameView, gameRenderer.uiState, inputOverlay, eventBus),
+      inputHandler,
       transport,
       worker,
       gameView,

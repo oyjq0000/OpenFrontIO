@@ -8,7 +8,7 @@ import {
   PlayerType,
 } from "../game/Game";
 import { PseudoRandom } from "../PseudoRandom";
-import { assertNever, toInt } from "../Util";
+import { assertNever, minInt, toInt } from "../Util";
 import { EmojiExecution } from "./EmojiExecution";
 import {
   EMOJI_DONATION_OK,
@@ -51,6 +51,7 @@ export class DonateGoldExecution implements Execution {
 
   tick(ticks: number): void {
     if (this.gold === null) throw new Error("not initialized");
+    this.gold = minInt(this.gold, this.sender.gold());
     if (
       this.sender.canDonateGold(this.recipient) &&
       this.sender.donateGold(this.recipient, this.gold)

@@ -526,8 +526,21 @@ export class UnitImpl implements Unit {
     return `Unit:${this._type},owner:${this.owner().name()}`;
   }
 
+  private _lastDeparture = 0;
+  lastDeparture(): number {
+    return this._lastDeparture;
+  }
+  private bookSiloDeparture(): void {
+    if (this._type === UnitType.MissileSilo) {
+      this._lastDeparture = nextSiloDeparture(
+        this._lastDeparture,
+        this.mg.ticks(),
+      );
+    }
+  }
   launch(): void {
     this._missileTimerQueue.push(this.mg.ticks());
+    this.bookSiloDeparture();
     this.mg.addUpdate(this.toUpdate());
   }
 
@@ -706,6 +719,19 @@ export class UnitImpl implements Unit {
     return this._hasTrainStation;
   }
 
+  placeAtLevel(level: number): void {
+    this._level = level;
+    this._missileTimerQueue = [];
+    this._lastDeparture = 0;
+    if (this._type === UnitType.SAMLauncher) {
+      // No upgrade in progress: dynamicSamRange gives samRange(level).
+      this._samLauncherState = undefined;
+    }
+    // unitCount()/unitsOwned() are level-weighted and memoised on these versions
+    this.mg.bumpUnitsVersion();
+    this._owner._myUnitsVersion++;
+    this.mg.addUpdate(this.toUpdate());
+  }
   increaseLevel(): void {
     if (this._type === UnitType.SAMLauncher) {
       const currentTick = this.mg.ticks();
@@ -723,6 +749,7 @@ export class UnitImpl implements Unit {
     this._owner._myUnitsVersion++;
     if ([UnitType.MissileSilo, UnitType.SAMLauncher].includes(this.type())) {
       this._missileTimerQueue.push(this.mg.ticks());
+      this.bookSiloDeparture();
     }
     this.mg.addUpdate(this.toUpdate());
   }
@@ -760,3 +787,5 @@ export class UnitImpl implements Unit {
     }
   }
 }
+
+import { nextSiloDeparture } from "./SiloLaunch";

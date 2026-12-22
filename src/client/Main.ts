@@ -320,6 +320,9 @@ class Client {
   private turnstileTokenPromise: Promise<TurnstileToken> | null = null;
 
   private initializeLocalFork(): void {
+    applyHudScale(this.userSettings);
+    applyReducedMotion(this.userSettings);
+    applyHudOpacity(this.userSettings.hudOpacity());
     modalRouter.register("settings", {
       tag: "user-setting",
       pageId: "page-settings",
@@ -1998,3 +2001,7 @@ async function getTurnstileToken(): Promise<TurnstileToken> {
     container: "#turnstile-container",
   });
 }
+
+import { applyHudOpacity } from "./HudOpacity";
+import { applyHudScale } from "./HudScale";
+import { applyReducedMotion } from "./utilities/ReducedMotion";
